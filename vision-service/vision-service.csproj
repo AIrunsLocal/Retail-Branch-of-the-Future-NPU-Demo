@@ -4,7 +4,8 @@
     <TargetFramework>net8.0-windows10.0.26100.0</TargetFramework>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <Platform>x64</Platform>
-    <WindowsAppSDKSelfContained>false</WindowsAppSDKSelfContained>
+    <SelfContained>true</SelfContained>
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
     <!-- MSIX packaging required for LAF token + systemAIModels capability -->
     <!-- PFN: Microsoft.NPUDemo.VisionService_r0xr04974zwaa -->
     <EnableMsixTooling>true</EnableMsixTooling>

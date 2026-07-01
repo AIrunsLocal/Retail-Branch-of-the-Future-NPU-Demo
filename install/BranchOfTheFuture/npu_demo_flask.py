@@ -1090,6 +1090,14 @@ if _use_packs:
         print("  Industry packs: use_industry_packs is true but no active_brand set", flush=True)
 
 app = Flask(__name__)
+# Port the app binds to. Override with NPU_PORT or --port N. Single source of
+# truth so internal self-calls (e.g. /d365/customer-lookup) hit the right port.
+APP_PORT = int(os.environ.get("NPU_PORT", "5000"))
+for _i, _a in enumerate(_sys.argv):
+    if _a == "--port" and _i + 1 < len(_sys.argv):
+        APP_PORT = int(_sys.argv[_i + 1])
+    elif _a.startswith("--port="):
+        APP_PORT = int(_a.split("=", 1)[1])
 app.config['MAX_CONTENT_LENGTH'] = 16 * 1024 * 1024
 app.config['UPLOAD_FOLDER'] = os.path.join(os.path.dirname(__file__), 'uploads')
 os.makedirs(app.config['UPLOAD_FOLDER'], exist_ok=True)
@@ -1172,9 +1180,18 @@ def _load_foundry(alias, device=None):
     """Init FoundryLocalManager for alias, optionally pinned to a device. Returns (manager, model_id)."""
     from foundry_local import FoundryLocalManager
     mgr = FoundryLocalManager(alias, device=device) if device is not None else FoundryLocalManager(alias)
-    # Prefer the actually-loaded variant over alias-resolved (alias may resolve to NPU even on GPU device)
-    _loaded = mgr.list_loaded_models()
-    return mgr, (_loaded[0].id if _loaded else mgr.get_model_info(alias).id)
+    # Prefer an already-loaded variant of THIS alias. A shared Foundry service may also hold
+    # other apps' models, so list_loaded_models()[0] can be unrelated (e.g. another demo's
+    # qwen2.5-coder on GPU). Scope the pick to this alias, and to the requested device when one
+    # is pinned, before falling back to the alias-resolved id.
+    _base = alias.lower()
+    _dev_raw = (getattr(device, "name", None) or str(device or "")).lower()
+    _want_dev = next((d for d in ("npu", "gpu", "cpu") if d in _dev_raw), "")
+    _mine = [m.id for m in mgr.list_loaded_models() if _base in m.id.lower()]
+    _pick = next((i for i in _mine if _want_dev and _want_dev in i.lower()), None)
+    if _pick is None and _mine:
+        _pick = _mine[0]
+    return mgr, (_pick or mgr.get_model_info(alias).id)
 
 try:
     from foundry_local.api import DeviceType
@@ -2666,7 +2683,7 @@ def execute_tool(name, arguments):
                 # Also get detailed profile (with accounts) for product matching
                 try:
                     import requests as _req
-                    r = _req.post("http://127.0.0.1:5000/d365/customer-lookup",
+                    r = _req.post(f"http://127.0.0.1:{APP_PORT}/d365/customer-lookup",
                                   json={"name": client_name}, timeout=5)
                     if r.ok:
                         customer_profile = r.json().get("customer", {})
@@ -9217,15 +9234,21 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
             // Send transcript to backend for field extraction
             function extractFields(transcript) {
                 setInspStatus("Extracting fields with AI...", true);
+                // AbortController timeout: if Foundry stalls (IPC issue on
+                // some devices), surface a clear error instead of spinning forever
+                var controller = new AbortController();
+                var timeoutId = setTimeout(function() { controller.abort(); }, 30000);
                 fetch("/inspection/transcribe", {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ transcript: transcript })
+                    body: JSON.stringify({ transcript: transcript }),
+                    signal: controller.signal
                 })
-                .then(function(r) { return r.json(); })
+                .then(function(r) { clearTimeout(timeoutId); return r.json(); })
                 .then(function(data) {
                     if (data.error) {
                         setInspStatus("Error: " + data.error, false);
+                        console.error("[Meeting Notes] Field extraction error:", data.error);
                         return;
                     }
                     showTranscript(data.transcript || transcript);
@@ -9238,12 +9261,20 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
                         String(now.getMinutes()).padStart(2,"0");
                     var fields = data.fields || {};
                     fields.datetime = dtLocal;
+                    // Log what came back so we can debug on remote devices
+                    var filled = Object.keys(fields).filter(function(k) { return fields[k]; }).length;
+                    console.log("[Meeting Notes] Fields extracted (" + filled + "/5):", JSON.stringify(fields));
                     animateFields(fields);
                     updateInspTokens(data.tokens_used || 0);
-                    setInspStatus("Fields extracted", false);
+                    setInspStatus("Fields extracted (" + (filled - 1) + " from AI, " + Math.round(data.inference_time || 0) + "s)", false);
                 })
                 .catch(function(e) {
-                    setInspStatus("Extraction failed: " + e.message, false);
+                    clearTimeout(timeoutId);
+                    var msg = e.name === "AbortError"
+                        ? "Timed out — Foundry Local may be stalled. Check the console window."
+                        : "Extraction failed: " + e.message;
+                    setInspStatus(msg, false);
+                    console.error("[Meeting Notes] extractFields failed:", e);
                 });
             }
 
@@ -16460,6 +16491,7 @@ def inspection_transcribe():
     )
 
     try:
+        print(f"[INSPECTION] Extracting fields from {len(transcript)}-char transcript...", flush=True)
         _call_start = _time.time()
         response = foundry_chat(
             model=model,
@@ -16474,6 +16506,7 @@ def inspection_transcribe():
         _track_model_call(response, elapsed)
 
         raw = (response.choices[0].message.content or "").strip()
+        print(f"[INSPECTION] Model response ({elapsed:.1f}s): {raw[:300]}", flush=True)
 
         # Parse JSON from response — handle markdown fences
         json_str = raw
@@ -16493,8 +16526,12 @@ def inspection_transcribe():
             fields = json.loads(json_str)
         except json.JSONDecodeError:
             # Fallback: return raw response as-is with empty fields
-            print(f"[INSPECTION] Field extraction JSON parse failed: {raw[:200]}")
+            print(f"[INSPECTION] Field extraction JSON parse failed: {raw[:200]}", flush=True)
             fields = {"inspector_name": None, "location": None, "datetime": None, "reported_issue": None, "source": None}
+
+        # Count how many fields were actually extracted
+        filled = sum(1 for v in fields.values() if v)
+        print(f"[INSPECTION] Extracted {filled}/5 fields: {json.dumps(fields, default=str)}", flush=True)
 
         # Calculate tokens used
         tokens_used = 0
@@ -16511,8 +16548,81 @@ def inspection_transcribe():
         })
 
     except Exception as e:
-        print(f"[INSPECTION] Transcribe error: {e}")
+        print(f"[INSPECTION] Transcribe error: {type(e).__name__}: {e}", flush=True)
         return jsonify({"error": str(e)}), 500
+
+
+@app.route('/foundry-health', methods=['GET'])
+def foundry_health():
+    """Quick non-streaming Foundry Local health check.
+
+    Hit /foundry-health from any browser to test whether the NPU can
+    complete a short non-streaming inference (the same call path used
+    by field extraction, report generation, etc.).  Returns timing,
+    raw model output, and pass/fail so you can diagnose IPC issues on
+    new hardware without opening DevTools.
+    """
+    import time as _t
+    checks = {}
+
+    # 1. Client availability
+    checks["client_available"] = client is not None
+    checks["foundry_available"] = FOUNDRY_AVAILABLE
+    checks["model"] = DEFAULT_MODEL
+    if not checks["client_available"]:
+        checks["status"] = "FAIL"
+        checks["detail"] = "OpenAI client is None — Foundry never initialised"
+        return jsonify(checks), 503
+
+    # 2. Non-streaming inference (the path that field extraction uses)
+    prompt = "Respond with exactly: {\"ok\": true}"
+    try:
+        t0 = _t.time()
+        resp = foundry_chat(
+            model=DEFAULT_MODEL,
+            messages=[
+                {"role": "system", "content": "You are a test endpoint. Respond ONLY with the exact JSON requested."},
+                {"role": "user", "content": prompt},
+            ],
+            max_tokens=32,
+            temperature=0.0,
+        )
+        elapsed = round(_t.time() - t0, 2)
+        raw = (resp.choices[0].message.content or "").strip()
+        checks["non_streaming"] = {
+            "passed": True,
+            "elapsed_s": elapsed,
+            "raw_output": raw,
+        }
+        # Check if the model returned parseable JSON
+        try:
+            parsed = json.loads(raw[raw.find('{'):raw.rfind('}') + 1] if '{' in raw else raw)
+            checks["non_streaming"]["json_parseable"] = True
+        except Exception:
+            checks["non_streaming"]["json_parseable"] = False
+    except Exception as e:
+        elapsed = round(_t.time() - t0, 2)
+        checks["non_streaming"] = {
+            "passed": False,
+            "elapsed_s": elapsed,
+            "error": f"{type(e).__name__}: {e}",
+        }
+
+    # 3. Overall status
+    ns = checks.get("non_streaming", {})
+    if ns.get("passed") and ns.get("json_parseable"):
+        checks["status"] = "OK"
+        checks["detail"] = f"Non-streaming inference OK in {ns['elapsed_s']}s"
+    elif ns.get("passed"):
+        checks["status"] = "WARN"
+        checks["detail"] = f"Inference returned but not valid JSON ({ns['elapsed_s']}s): {ns.get('raw_output', '')[:100]}"
+    else:
+        checks["status"] = "FAIL"
+        checks["detail"] = f"Non-streaming call failed: {ns.get('error', 'unknown')}"
+
+    print(f"[HEALTH] Foundry health check: {checks['status']} — {checks['detail']}", flush=True)
+    code = 200 if checks["status"] in ("OK", "WARN") else 503
+    return jsonify(checks), code
 
 
 @app.route('/inspection/demo-photo/<photo_type>')
@@ -17385,7 +17495,7 @@ def send_followup_email():
     if not customer_email and customer_name:
         try:
             import requests as _req
-            r = _req.post("http://localhost:5000/d365/customer-lookup",
+            r = _req.post(f"http://localhost:{APP_PORT}/d365/customer-lookup",
                           json={"name": customer_name}, timeout=10)
             if r.ok:
                 d365_data = r.json()
@@ -17473,7 +17583,7 @@ def api_product_recommendations():
     # Get customer profile from D365 (or demo data)
     try:
         import requests as _req
-        r = _req.post("http://127.0.0.1:5000/d365/customer-lookup",
+        r = _req.post(f"http://127.0.0.1:{APP_PORT}/d365/customer-lookup",
                       json={"name": customer_name}, timeout=5)
         if r.ok:
             customer = r.json().get("customer", {})
@@ -19391,6 +19501,6 @@ if __name__ == '__main__':
         _keepalive_thread.start()
 
     print("")
-    print("Open http://localhost:5000 in your browser")
+    print(f"Open http://localhost:{APP_PORT} in your browser")
     print("="*50 + "\n")
-    app.run(host="127.0.0.1", debug=True, port=5000, use_reloader=False)
+    app.run(host="127.0.0.1", debug=True, port=APP_PORT, use_reloader=False)

@@ -560,9 +560,18 @@ _seed_demo_arrivals()
 
 
 # --- Dynamics 365 / MSAL Integration ---
-_D365_ORG_URL = "https://orgdf28000a.crm.dynamics.com"
+# Org URL and tenant are environment-overridable so the demo can be repointed
+# at a new Dataverse environment without code changes.
+_D365_ORG_URL = os.environ.get("D365_ORG_URL", "https://orga5d22543.crm.dynamics.com")
 _D365_API_URL = _D365_ORG_URL + "/api/data/v9.2"
-_D365_APP_ID = _D365_ORG_URL + "/main.aspx?appid=c22cb86f-ff3c-f111-88b5-002248357e0e"
+# Model-driven app used for "Open in D365" deep links. Default is the provisioned
+# Dynamics 365 Sales Hub in the demo tenant. Overridable via env.
+_D365_APP_MODULE_ID = os.environ.get("D365_APP_MODULE_ID", "17c438c9-bc72-f111-ab0e-70a8a5aecb3f")
+_D365_APP_ID = _D365_ORG_URL + "/main.aspx?appid=" + _D365_APP_MODULE_ID
+# Custom "Flagstar Customer 365" contact form; deep links open the record on this form.
+_D365_CONTACT_FORM_ID = os.environ.get("D365_CONTACT_FORM_ID", "888cd853-f876-f111-ab0e-7ced8d713829")
+# Featured demo contact (Jackie Rodriguez) in the current D365 environment. Overridable via env.
+_D365_DEMO_CONTACT_ID = os.environ.get("D365_DEMO_CONTACT_ID", "ea4c9fde-deea-ed11-a7c5-6045bd06dfde")
 _D365_TOKEN_CACHE = None  # Cached access token
 _D365_TOKEN_EXPIRY = 0    # Unix timestamp when token expires
 
@@ -577,7 +586,7 @@ def _d365_get_token():
         # Use a well-known public client ID for device code flow
         # This is the "Microsoft Azure PowerShell" public client
         client_id = "1950a258-227b-4e31-a9cf-717495945fc2"
-        authority = "https://login.microsoftonline.com/D365DemoTSCE32685848.onmicrosoft.com"
+        authority = f"https://login.microsoftonline.com/{_D365_TENANT}"
         scope = [_D365_ORG_URL + "/.default"]
 
         # Try to load cached token from file
@@ -688,8 +697,9 @@ def _d365_api_post(path, payload):
 
 
 # --- Microsoft Graph Integration ---
-_D365_TENANT = "D365DemoTSCE32685848.onmicrosoft.com"
-_GRAPH_APP_ID = "a8d3dbf0-5fdd-4283-9d78-8d3235d6ca99"
+# Tenant GUID for the D365DemoTSCE53062325 (Flagstar demo) tenant. Overridable via env.
+_D365_TENANT = os.environ.get("D365_TENANT", "06fd087a-4afa-4dde-95db-144229abc79d")
+_GRAPH_APP_ID = os.environ.get("GRAPH_APP_ID", "14d82eec-204b-4c2f-b7e8-296a70dab67e")
 _GRAPH_TOKEN_CACHE = None
 _GRAPH_TOKEN_EXPIRY = 0
 _GRAPH_CACHE_FILE = _migrate_token_cache('.graph_token_cache.json')
@@ -742,7 +752,8 @@ def _graph_get_calendar_today():
         now = datetime.utcnow()
         start = now.strftime('%Y-%m-%dT00:00:00Z')
         end = (now + timedelta(days=1)).strftime('%Y-%m-%dT23:59:59Z')
-        headers = {"Authorization": f"Bearer {token}"}
+        headers = {"Authorization": f"Bearer {token}",
+                   "Prefer": 'outlook.timezone="Eastern Standard Time"'}
         r = _req.get(
             f"https://graph.microsoft.com/v1.0/me/calendarView"
             f"?startDateTime={start}&endDateTime={end}"
@@ -1288,8 +1299,15 @@ if _yaml and os.path.exists(_MARCUS_PERSONA_PATH):
         with open(_MARCUS_PERSONA_PATH, 'r', encoding='utf-8') as _mf:
             _marcus_persona = _yaml.safe_load(_mf)
         _MARCUS_SYSTEM_PROMPT = _marcus_persona.get("system_prompt", "")
+        # Rebrand the persona's company references to match the active brand
+        # (industry packs set DEMO_CONFIG["brand_company"] before this loads).
+        _persona_company = (DEMO_CONFIG.get("brand_company") or "").strip()
+        if _persona_company and _persona_company != "Zava Financial":
+            import re as _re_persona
+            _MARCUS_SYSTEM_PROMPT = _MARCUS_SYSTEM_PROMPT.replace("Zava Financial", _persona_company)
+            _MARCUS_SYSTEM_PROMPT = _re_persona.sub(r"\bZava\b", _persona_company, _MARCUS_SYSTEM_PROMPT)
         _MARCUS_AVAILABLE = True
-        print(f"  Marcus persona loaded: {_marcus_persona.get('name', '?')} ({_marcus_persona.get('title', '?')})", flush=True)
+        print(f"  Marcus persona loaded: {_marcus_persona.get('name', '?')} ({_marcus_persona.get('title', '?')}) @ {_persona_company or 'Zava Financial'}", flush=True)
     except Exception as _pe:
         print(f"  Warning: Marcus persona YAML failed: {_pe}", flush=True)
 
@@ -1590,7 +1608,10 @@ def _marcus_chat(user_message, history=None):
             pass
 
     # --- Build messages ---
-    system = _MARCUS_SYSTEM_PROMPT or "You are Marcus Reed, a Senior Wealth Advisor at Zava Financial."
+    system = _MARCUS_SYSTEM_PROMPT or (
+        "You are Marcus Reed, a Senior Wealth Advisor at "
+        + ((DEMO_CONFIG.get("brand_company") or "").strip() or "Zava Financial") + "."
+    )
 
     # Enrich the user message with web context (if available)
     enriched_message = user_message
@@ -2881,6 +2902,61 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
         .nav-icon { font-size: 1.2em; width: 28px; text-align: center; flex-shrink: 0; margin-right: 10px; }
         .sidebar-label { overflow: hidden; text-overflow: ellipsis; }
         .sidebar-nav-sub { display: block; font-size: 0.65em; opacity: 0.45; font-weight: normal; margin-top: 1px; }
+
+        /* ── Customer Journey (sidebar) ── */
+        .journey-section {
+            margin: 6px 12px 4px; padding: 10px 10px 8px;
+            border-top: 1px solid rgba(255,255,255,0.08);
+            display: flex; flex-direction: column; gap: 8px;
+        }
+        .sidebar.collapsed .journey-section { display: none; }
+        .journey-head {
+            font-size: 0.7em; font-weight: 700; letter-spacing: 0.6px;
+            text-transform: uppercase; color: rgba(255,255,255,0.5);
+        }
+        .journey-tabs { display: flex; gap: 4px; }
+        .journey-tab {
+            flex: 1; background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.1);
+            border-radius: 7px; padding: 5px 4px; cursor: pointer; text-align: center;
+            color: rgba(255,255,255,0.6); font-size: 0.68em; font-weight: 600;
+            transition: all 0.18s; line-height: 1.2;
+        }
+        .journey-tab:hover { background: rgba(255,255,255,0.08); color: #fff; }
+        .journey-tab.active {
+            background: rgba({{BRAND_ACCENT_RGB}},0.14); border-color: rgba({{BRAND_ACCENT_RGB}},0.45);
+            color: #fff;
+        }
+        .journey-card {
+            background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.1);
+            border-radius: 10px; padding: 11px 11px 12px; cursor: pointer;
+            display: flex; flex-direction: column; gap: 7px; transition: background 0.15s;
+        }
+        .journey-card:hover { background: rgba(255,255,255,0.08); }
+        .journey-card h4 {
+            margin: 0; font-size: 0.86em; font-weight: 700; color: #fff; line-height: 1.25;
+        }
+        .journey-card p {
+            margin: 0; font-size: 0.74em; line-height: 1.5; color: rgba(255,255,255,0.72);
+        }
+        .journey-card a.jlink {
+            color: {{BRAND_ACCENT}}; font-weight: 700; text-decoration: underline;
+            text-underline-offset: 2px; cursor: pointer;
+        }
+        .journey-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 1px; }
+        .journey-chip {
+            font-size: 0.62em; font-weight: 600; padding: 2px 7px; border-radius: 20px;
+            background: rgba({{BRAND_ACCENT_RGB}},0.12); color: {{BRAND_ACCENT}};
+            border: 1px solid rgba({{BRAND_ACCENT_RGB}},0.25); white-space: nowrap;
+        }
+        .journey-nav { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+        .journey-arrow {
+            background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.12);
+            color: #fff; width: 26px; height: 24px; border-radius: 6px; cursor: pointer;
+            font-size: 0.9em; line-height: 1; display: flex; align-items: center; justify-content: center;
+            transition: background 0.15s;
+        }
+        .journey-arrow:hover { background: rgba(255,255,255,0.14); }
+        .journey-counter { font-size: 0.7em; color: rgba(255,255,255,0.5); font-weight: 600; }
 
         .sidebar-footer {
             padding: 14px 18px; border-top: 1px solid rgba(255,255,255,0.06);
@@ -4751,6 +4827,18 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
             <span class="nav-icon">{{TAB_FIELD_ICON}}</span>
             <span class="sidebar-label">{{TAB_FIELD_NAME}}<span class="sidebar-nav-sub">{{TAB_FIELD_SUB}}</span></span>
           </a>
+
+          <!-- ── Customer Journey ── -->
+          <div class="journey-section" id="journeySection">
+            <div class="journey-head">Customer Journey</div>
+            <div class="journey-tabs" id="journeyTabs"></div>
+            <div class="journey-card" id="journeyCard"></div>
+            <div class="journey-nav">
+              <button class="journey-arrow" id="journeyPrev" aria-label="Previous step">&#8592;</button>
+              <span class="journey-counter" id="journeyCounter">1 / 6</span>
+              <button class="journey-arrow" id="journeyNext" aria-label="Next step">&#8594;</button>
+            </div>
+          </div>
         </nav>
 
         <div class="sidebar-footer">
@@ -4778,6 +4866,139 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
           <div class="poc-footer">{{POC_FOOTER}}</div>
         </div>
       </aside>
+
+      <script>
+      (function(){
+        var journeys = [
+          {
+            tab: "Branch Manager",
+            steps: [
+              { title: "Jackie Checks In on the Kiosk",
+                desc: "Jackie enters the branch and joins the queue via a Power App on the Surface Pro kiosk. She decides to wait in the lobby.",
+                tech: ["Power Platform", "Surface Pro"],
+                link: { url: "https://orga5d22543.crm.dynamics.com/main.aspx?appid=17c438c9-bc72-f111-ab0e-70a8a5aecb3f", text: "Surface Pro kiosk" } },
+              { title: "Quickly Prepare for the Meeting with Jackie",
+                desc: "Frank finishes with a customer and reviews the queue. He sees Jackie is Gold Tier with a 529 Plan recommendation in Dynamics 365, and uses AI Meeting Prep to get ready fast.",
+                tech: ["Surface Pro", "Phi-4 Mini"] },
+              { title: "Verify Jackie's Identity",
+                desc: "Surface Pro scans Jackie's ID. Using local AI, no PII is sent to the cloud. Verification is confirmed in Dynamics 365.",
+                tech: ["Dynamics 365", "Phi-4 Mini"] },
+              { title: "Discuss the 529 Plan & Loop In the Advisor",
+                desc: "Frank recommends a 529 Plan and creates a task in Dynamics 365 for Alan (Branch Advisor) to schedule a follow-up meeting with Jackie.",
+                tech: ["Dynamics 365"] },
+              { title: "Assist Jackie with a Check Deposit",
+                desc: "Surface Pro scans and verifies the check's authenticity, submits the transaction to core banking, and automatically posts it to Dynamics 365 as an activity.",
+                tech: ["Surface Pro", "Dynamics 365"] },
+              { title: "Jackie Leaves a Happy Customer",
+                desc: "Jackie leaves happy. As Frank walks to his next task, he checks his calendar and sees Sarah Johnson has an appointment \u2014 prepping while still moving about the branch.",
+                tech: ["Outlook Calendar", "Surface Pro"] }
+            ]
+          },
+          {
+            tab: "Branch Advisor",
+            steps: [
+              { title: "Alan Starts His Day with a Morning Brief",
+                desc: "Alan starts the day with a Morning Brief generated by local AI on his Surface Pro. He sees a new task to meet with Jackie about 529 Plans.",
+                tech: ["Phi-4 Mini", "Surface Laptop 5G"] },
+              { title: "Alan Meets Jackie at a Coffee Shop",
+                desc: "Alan meets Jackie at a coffee shop. The Surface Laptop works securely over 5G without public Wi-Fi. Introductions are made.",
+                tech: ["Surface Laptop 5G"] },
+              { title: "AI Transcription for the Meeting",
+                desc: "With Jackie's consent, Alan transcribes the conversation using local AI, which also feeds him live insights in real time.",
+                tech: ["Phi-4 Mini Local Model"] },
+              { title: "Jackie Moves Her 403B to Flagstar",
+                desc: "Jackie shares her 403B retirement statement. Alan uploads, annotates, and classifies it directly on the Surface device.",
+                tech: ["Surface Laptop 5G"] },
+              { title: "Jackie Opens Two 529 Plans & Signs",
+                desc: "Jackie agrees to two 529 Plans! She reviews beneficiary details and signs the documents with the Surface Pen on Alan's screen.",
+                tech: ["Surface Laptop 5G", "Surface Pen"] },
+              { title: "Jackie Leaves Happy; Meeting Saved to D365",
+                desc: "Local AI generates a full meeting report from the transcript, automatically uploaded to Jackie's Dynamics record. Alan sees his notes on the timeline.",
+                tech: ["Outlook", "Surface Laptop 5G"] }
+            ]
+          }
+        ];
+
+        var tabsEl = document.getElementById("journeyTabs");
+        var cardEl = document.getElementById("journeyCard");
+        var counterEl = document.getElementById("journeyCounter");
+        var prevBtn = document.getElementById("journeyPrev");
+        var nextBtn = document.getElementById("journeyNext");
+        if (!tabsEl || !cardEl) return;
+
+        var activeJourney = 0;
+        var stepIndex = [0, 0]; // independent per-journey position
+
+        function esc(s){ return String(s).replace(/&(?!#?\w+;)/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;"); }
+
+        function bodyHtml(step){
+          var html = esc(step.desc);
+          if (step.link && step.link.text) {
+            var t = esc(step.link.text);
+            html = html.replace(t, '<a class="jlink" href="' + step.link.url + '" target="_blank" rel="noopener" onclick="event.stopPropagation();">' + t + '</a>');
+          }
+          return html;
+        }
+
+        function render(){
+          // tabs
+          tabsEl.innerHTML = journeys.map(function(j, i){
+            return '<div class="journey-tab' + (i === activeJourney ? ' active' : '') + '" data-j="' + i + '">' + esc(j.tab) + '</div>';
+          }).join("");
+
+          var j = journeys[activeJourney];
+          var idx = stepIndex[activeJourney];
+          var step = j.steps[idx];
+          var chips = step.tech.map(function(t){ return '<span class="journey-chip">' + esc(t) + '</span>'; }).join("");
+          cardEl.innerHTML =
+            '<h4>' + esc(step.title) + '</h4>' +
+            '<p>' + bodyHtml(step) + '</p>' +
+            '<div class="journey-chips">' + chips + '</div>';
+          counterEl.textContent = (idx + 1) + ' / ' + j.steps.length;
+        }
+
+        function move(delta){
+          var j = journeys[activeJourney];
+          var next = stepIndex[activeJourney] + delta;
+          if (next < 0) next = 0;
+          if (next > j.steps.length - 1) next = j.steps.length - 1;
+          stepIndex[activeJourney] = next;
+          render();
+        }
+
+        tabsEl.addEventListener("click", function(e){
+          var t = e.target.closest(".journey-tab");
+          if (!t) return;
+          activeJourney = parseInt(t.getAttribute("data-j"), 10);
+          render();
+        });
+
+        // Selecting a persona at the top of the sidebar also switches the journey:
+        // Frank / Branch Manager -> Branch Manager journey; Alan -> Branch Advisor journey.
+        var personaSwitcher = document.getElementById("personaSwitcher");
+        if (personaSwitcher) {
+          personaSwitcher.addEventListener("click", function(e){
+            var badge = e.target.closest(".persona-badge");
+            if (!badge) return;
+            var nameEl = badge.querySelector(".persona-name");
+            var roleEl = badge.querySelector(".persona-role");
+            var txt = ((nameEl ? nameEl.textContent : "") + " " + (roleEl ? roleEl.textContent : "")).toLowerCase();
+            var target = null;
+            if (txt.indexOf("branch manager") !== -1) target = 0;
+            else if (txt.indexOf("advisor") !== -1 || txt.indexOf("relationship") !== -1 || txt.indexOf("alan") !== -1) target = 1;
+            if (target !== null && target !== activeJourney) { activeJourney = target; render(); }
+          });
+        }
+        cardEl.addEventListener("click", function(e){
+          if (e.target.closest("a")) return; // let links work
+          move(1);
+        });
+        prevBtn.addEventListener("click", function(e){ e.stopPropagation(); move(-1); });
+        nextBtn.addEventListener("click", function(e){ e.stopPropagation(); move(1); });
+
+        render();
+      })();
+      </script>
 
       <!-- ── Main Content ── -->
       <main class="main-content">
@@ -4873,7 +5094,7 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
                   <span class="chip-icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" style="vertical-align:middle;"><path d="M20 21v-2a4 4 0 00-4-4H8a4 4 0 00-4 4v2"/><circle cx="12" cy="7" r="4"/><circle cx="12" cy="7" r="1.5" fill="#f6d107" stroke="none"/></svg></span>
                   <span>Prep Next Client</span>
                 </button>
-                <a class="suggestion-chip" href="https://orgdf28000a.crm.dynamics.com/main.aspx?appid=c22cb86f-ff3c-f111-88b5-002248357e0e&pagetype=genux&id=e62fe4bc-354b-4113-86e8-2653b2b6b3a4" target="_blank" style="text-decoration:none;">
+                <a class="suggestion-chip" href="https://orga5d22543.crm.dynamics.com/main.aspx?appid=17c438c9-bc72-f111-ab0e-70a8a5aecb3f" target="_blank" style="text-decoration:none;">
                   <span class="chip-icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" style="vertical-align:middle;"><path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 00-3-3.87"/><path d="M16 3.13a4 4 0 010 7.75"/><circle cx="9" cy="7" r="1.5" fill="#f6d107" stroke="none"/></svg></span>
                   <span>Customer Queue</span>
                 </a>
@@ -10368,7 +10589,7 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
                             "<br>Customer: " + (data.customer_name || namePart) +
                             "<br>Timestamp: " + (data.timestamp || new Date().toISOString()) +
                             (isLive ? "<br><em>Task created on contact record in Dynamics 365</em>" : "") +
-                            '<br><a href="https://orgdf28000a.crm.dynamics.com/main.aspx?appid=c22cb86f-ff3c-f111-88b5-002248357e0e&forceUCI=1&pagetype=entityrecord&etn=contact&id=5cdc2c3f-ad29-f111-8342-002248357e0e" target="_blank" ' +
+                            '<br><a href="https://orga5d22543.crm.dynamics.com/main.aspx?appid=17c438c9-bc72-f111-ab0e-70a8a5aecb3f&forceUCI=1&pagetype=entityrecord&etn=contact&id=ea4c9fde-deea-ed11-a7c5-6045bd06dfde&formid=888cd853-f876-f111-ab0e-7ced8d713829" target="_blank" ' +
                             'style="display:inline-block;margin-top:8px;padding:8px 20px;background:#0078D4;color:#fff;border:none;border-radius:6px;cursor:pointer;font-weight:600;font-size:0.9em;text-decoration:none;">' +
                             '\u2601 Open in Dynamics 365</a>';
                         resultDiv.style.display = "block";
@@ -11834,6 +12055,18 @@ def _build_theme_overrides(cfg):
         .sidebar-nav-item.active .nav-icon { color: """ + accent + """; }
         .sidebar-footer { border-top: 1px solid #e0e0e0; color: #555; }
         .sidebar-footer-label { color: #555 !important; }
+        .journey-section { border-top-color: #e0e0e0; }
+        .journey-head { color: #999; }
+        .journey-tab { background: #f0f0f0; border-color: #ddd; color: #666; }
+        .journey-tab:hover { background: #e8e8e8; color: #222; }
+        .journey-tab.active { background: rgba(""" + accent_rgb + """,0.12); border-color: rgba(""" + accent_rgb + """,0.45); color: """ + accent + """; }
+        .journey-card { background: #f7f7f7; border-color: #e6e6e6; }
+        .journey-card:hover { background: #f0f0f0; }
+        .journey-card h4 { color: #222; }
+        .journey-card p { color: #555; }
+        .journey-arrow { background: #f0f0f0; border-color: #ddd; color: #555; }
+        .journey-arrow:hover { background: #e5e5e5; }
+        .journey-counter { color: #999; }
         .main-content { background: #f5f5f5; }
         .tab-content { color: #333; }
         .auditor-header { color: #333; }
@@ -14733,6 +14966,10 @@ def d365_auth_status():
     """Check if D365 authentication is active."""
     if _D365_TOKEN_CACHE and _time.time() < (_D365_TOKEN_EXPIRY - 300):
         return jsonify({"authenticated": True, "source": "cached", "expires_in": int(_D365_TOKEN_EXPIRY - _time.time())})
+    # Attempt a silent (cache-only) acquisition so the status reflects a working
+    # connection even if no D365 call has been made yet this session.
+    if _d365_get_token():
+        return jsonify({"authenticated": True, "source": "silent", "expires_in": int(_D365_TOKEN_EXPIRY - _time.time())})
     if DEMO_MODE:
         return jsonify({"authenticated": True, "source": "demo", "demo_mode": True})
     return jsonify({"authenticated": False, "message": "Run /d365/authenticate to connect"})
@@ -14744,7 +14981,7 @@ def d365_authenticate():
     try:
         import msal
         client_id = "1950a258-227b-4e31-a9cf-717495945fc2"
-        authority = "https://login.microsoftonline.com/D365DemoTSCE32685848.onmicrosoft.com"
+        authority = f"https://login.microsoftonline.com/{_D365_TENANT}"
         scope = [_D365_ORG_URL + "/.default"]
 
         cache = msal.SerializableTokenCache()
@@ -14877,7 +15114,7 @@ def d365_customer_lookup():
             if not customer["recent_activity"]:
                 customer["recent_activity"] = ["No recent activity found"]
 
-            d365_url = _D365_ORG_URL + f"/main.aspx?appid=c22cb86f-ff3c-f111-88b5-002248357e0e&forceUCI=1&pagetype=entityrecord&etn=contact&id={contact_id}"
+            d365_url = _D365_ORG_URL + f"/main.aspx?appid={_D365_APP_MODULE_ID}&forceUCI=1&pagetype=entityrecord&etn=contact&id={contact_id}&formid={_D365_CONTACT_FORM_ID}"
             print(f"[D365] Live lookup found: {customer['full_name']} (ID: {contact_id})")
             return jsonify({
                 "source": "live",
@@ -14890,7 +15127,7 @@ def d365_customer_lookup():
     # Fallback: Demo data
     # Field names aligned with Michelle's D365 schema:
     # Account Type = Retail/Commercial, Account Age = years, Source = Referral/Walk In/Website
-    _d365_org = "https://orgdf28000a.crm.dynamics.com"
+    _d365_org = _D365_ORG_URL
     name_lower = name.lower()
     if "rodriguez" in name_lower or "jackie" in name_lower:
         return jsonify({
@@ -14914,7 +15151,7 @@ def d365_customer_lookup():
                     "03/10/2026 - Referred by existing member (ID: C-20198)"
                 ]
             },
-            "d365_url": _D365_ORG_URL + "/main.aspx?appid=c22cb86f-ff3c-f111-88b5-002248357e0e&forceUCI=1&pagetype=entityrecord&etn=contact&id=5cdc2c3f-ad29-f111-8342-002248357e0e"
+            "d365_url": _D365_ORG_URL + f"/main.aspx?appid={_D365_APP_MODULE_ID}&forceUCI=1&pagetype=entityrecord&etn=contact&id={_D365_DEMO_CONTACT_ID}&formid={_D365_CONTACT_FORM_ID}"
         })
 
     # Generic fallback for unknown names

@@ -1,0 +1,617 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Flagstar Branch of the Future — Journey Cards</title>
+<style>
+  :root {
+    --navy: #0a2540;
+    --navy-end: #0d1f33;
+    --accent: #f18f12;
+    --accent-rgb: 241, 143, 18;
+    --gold: #f6d107;
+    --ink: #0a2540;
+    --muted: #5b6b7d;
+    --paper: #ffffff;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  html, body { height: 100%; }
+
+  body {
+    font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+    background:
+      radial-gradient(1200px 700px at 78% -10%, rgba(var(--accent-rgb), 0.18), transparent 60%),
+      radial-gradient(900px 600px at 0% 110%, rgba(246, 209, 7, 0.08), transparent 55%),
+      linear-gradient(160deg, var(--navy) 0%, var(--navy-end) 100%);
+    color: #fff;
+    height: 100vh;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 22px 40px;
+    flex: 0 0 auto;
+  }
+  header .brand { display: flex; align-items: center; gap: 16px; }
+  header .brand img { height: 34px; width: auto; display: block; }
+  header .brand .divider { width: 1px; height: 26px; background: rgba(255,255,255,0.25); }
+  header .brand .tag {
+    font-size: 13px; letter-spacing: 0.14em; text-transform: uppercase;
+    color: rgba(255,255,255,0.72); font-weight: 600;
+  }
+  header .powered { font-size: 12px; color: rgba(255,255,255,0.55); letter-spacing: 0.06em; }
+
+  /* ---- Journey tabs ---- */
+  .tabs {
+    display: flex;
+    padding: 0 40px;
+    flex: 0 0 auto;
+    gap: 4px;
+  }
+  .tab {
+    flex: 1 1 0;
+    background: none;
+    border: none;
+    border-bottom: 2px solid rgba(255,255,255,0.14);
+    color: rgba(255,255,255,0.55);
+    font-family: inherit;
+    font-size: 14px;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    padding: 13px 16px 11px;
+    cursor: pointer;
+    transition: color 0.2s ease, border-color 0.2s ease, background 0.2s ease;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .tab:hover { color: rgba(255,255,255,0.9); }
+  .tab.active { color: #fff; border-bottom-color: var(--accent); }
+  .tab .tnum {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 20px; height: 20px; margin-right: 9px; border-radius: 50%;
+    font-size: 11px; vertical-align: middle;
+    background: rgba(255,255,255,0.14); color: rgba(255,255,255,0.7);
+  }
+  .tab.active .tnum { background: var(--accent); color: #0a2540; }
+
+  .stage {
+    flex: 1 1 auto;
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 10px 20px 30px;
+  }
+
+  .stack {
+    position: relative;
+    width: min(760px, 92vw);
+    height: min(520px, 68vh);
+  }
+
+  .card {
+    position: absolute;
+    inset: 0;
+    border-radius: 22px;
+    background: var(--paper);
+    color: var(--ink);
+    box-shadow: 0 30px 70px -20px rgba(0,0,0,0.6), 0 8px 24px -12px rgba(0,0,0,0.5);
+    padding: 42px 46px;
+    display: flex;
+    flex-direction: column;
+    transition: transform 0.5s cubic-bezier(0.22, 1, 0.36, 1),
+                opacity 0.45s ease,
+                filter 0.45s ease;
+    will-change: transform, opacity;
+    overflow: hidden;
+    cursor: default;
+  }
+  .card::before {
+    content: "";
+    position: absolute;
+    left: 0; top: 0; bottom: 0;
+    width: 8px;
+    background: linear-gradient(180deg, var(--accent), var(--gold));
+  }
+  .card.is-top { cursor: pointer; }
+
+  /* ---- Journey (step) cards ---- */
+  .card .eyebrow {
+    display: inline-flex; align-items: center; gap: 10px;
+    font-size: 12px; font-weight: 700; letter-spacing: 0.16em; text-transform: uppercase;
+    color: var(--accent);
+  }
+  .card .eyebrow .persona {
+    color: var(--muted); letter-spacing: 0.10em;
+  }
+  .card .step-badge {
+    position: absolute; top: 34px; right: 40px;
+    font-family: "Georgia", serif;
+    font-size: 78px; font-weight: 700; line-height: 1;
+    color: rgba(10, 37, 64, 0.07);
+  }
+  .card h2 {
+    margin-top: 20px;
+    font-size: 34px;
+    line-height: 1.15;
+    letter-spacing: -0.01em;
+    color: var(--ink);
+    max-width: 88%;
+  }
+  .card p.desc {
+    margin-top: 20px;
+    font-size: 18px;
+    line-height: 1.6;
+    color: #33424f;
+    max-width: 92%;
+  }
+  .card a.inlink {
+    color: var(--accent);
+    font-weight: 700;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    cursor: pointer;
+  }
+  .card a.inlink:hover { color: #d97c05; }
+  .card .spacer { flex: 1 1 auto; }
+  .card .chips { display: flex; flex-wrap: wrap; gap: 10px; }
+  .card .chip {
+    display: inline-flex; align-items: center; gap: 8px;
+    background: #f2f6fb;
+    border: 1px solid #e2eaf3;
+    color: var(--navy);
+    padding: 8px 14px;
+    border-radius: 999px;
+    font-size: 13.5px; font-weight: 600;
+  }
+  .card .chip::before {
+    content: ""; width: 7px; height: 7px; border-radius: 50%;
+    background: var(--accent);
+  }
+
+  /* ---- Title (persona) cards ---- */
+  .card.title {
+    background: linear-gradient(155deg, #0a2540 0%, #0f2f52 55%, #12395f 100%);
+    color: #fff;
+    justify-content: center;
+    align-items: flex-start;
+  }
+  .card.title::before { width: 10px; }
+  .card.title .kicker {
+    font-size: 13px; font-weight: 700; letter-spacing: 0.22em; text-transform: uppercase;
+    color: var(--gold);
+  }
+  .card.title h1 {
+    margin-top: 18px;
+    font-size: 52px;
+    line-height: 1.06;
+    letter-spacing: -0.02em;
+    max-width: 90%;
+  }
+  .card.title .persona-line {
+    margin-top: 22px;
+    font-size: 19px; color: rgba(255,255,255,0.82); font-weight: 500;
+  }
+  .card.title .persona-line b { color: #fff; font-weight: 700; }
+  .card.title .slide-ref {
+    margin-top: 30px;
+    display: inline-flex; align-items: center; gap: 10px;
+    font-size: 13px; letter-spacing: 0.1em; text-transform: uppercase;
+    color: rgba(255,255,255,0.6);
+  }
+  .card.title .dots { display: flex; gap: 6px; }
+  .card.title .dots span { width: 8px; height: 8px; border-radius: 50%; background: rgba(255,255,255,0.3); }
+  .card.title .dots span.on { background: var(--gold); }
+
+  footer {
+    flex: 0 0 auto;
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 18px 40px 26px;
+    color: rgba(255,255,255,0.7);
+  }
+  .counter { font-size: 15px; font-weight: 600; letter-spacing: 0.02em; }
+  .counter b { color: #fff; }
+  .progress {
+    flex: 1 1 auto; margin: 0 26px; height: 4px; border-radius: 999px;
+    background: rgba(255,255,255,0.14); position: relative; overflow: hidden;
+  }
+  .progress > i {
+    position: absolute; left: 0; top: 0; bottom: 0;
+    background: linear-gradient(90deg, var(--accent), var(--gold));
+    border-radius: 999px; width: 0%;
+    transition: width 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .hints { display: flex; align-items: center; gap: 18px; font-size: 12.5px; }
+  .hints .key {
+    display: inline-flex; align-items: center; gap: 7px;
+  }
+  .hints kbd {
+    display: inline-flex; align-items: center; justify-content: center;
+    min-width: 26px; height: 24px; padding: 0 7px;
+    background: rgba(255,255,255,0.1);
+    border: 1px solid rgba(255,255,255,0.22);
+    border-radius: 6px; font-size: 12px; font-family: inherit; color: #fff;
+  }
+
+  .nav-btn {
+    position: absolute; top: 50%; transform: translateY(-50%);
+    width: 52px; height: 52px; border-radius: 50%;
+    background: rgba(255,255,255,0.08);
+    border: 1px solid rgba(255,255,255,0.18);
+    color: #fff; font-size: 22px; cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+    transition: background 0.2s ease, opacity 0.2s ease;
+    z-index: 50;
+  }
+  .nav-btn:hover { background: rgba(var(--accent-rgb), 0.85); border-color: transparent; }
+  .nav-btn.prev { left: max(8px, calc(50% - min(760px, 92vw)/2 - 72px)); }
+  .nav-btn.next { right: max(8px, calc(50% - min(760px, 92vw)/2 - 72px)); }
+  .nav-btn:disabled { opacity: 0.25; cursor: default; }
+  .nav-btn:disabled:hover { background: rgba(255,255,255,0.08); border-color: rgba(255,255,255,0.18); }
+
+  @media (max-width: 900px) {
+    .nav-btn { display: none; }
+    header { padding: 16px 20px; }
+    .card { padding: 32px 30px; }
+    .card h2 { font-size: 27px; }
+    .card.title h1 { font-size: 40px; }
+  }
+
+  /* ---- Frameless mode: no window chrome, card fills the panel ---- */
+  body.frameless { background: #0a2540; }
+  body.frameless header { display: none; }
+  body.frameless .nav-btn { display: none; }
+  body.frameless .hints { display: none; }
+  body.frameless .stage { padding: 0; }
+  body.frameless .stack { width: 100vw; height: 100%; }
+  body.frameless .card {
+    border-radius: 0;
+    box-shadow: none;
+    padding: 18px 20px;
+  }
+  body.frameless .card::before { width: 6px; }
+  body.frameless .eyebrow { font-size: 10px; letter-spacing: 0.1em; }
+  body.frameless .card h2 { font-size: 21px; margin-top: 12px; }
+  body.frameless .card p.desc { font-size: 13.5px; line-height: 1.5; margin-top: 12px; }
+  body.frameless .card .chips { gap: 7px; }
+  body.frameless .card .chip { font-size: 11px; padding: 5px 10px; }
+  body.frameless .card .step-badge { font-size: 46px; top: 18px; right: 24px; }
+  body.frameless .card.title .kicker { font-size: 10px; }
+  body.frameless .card.title h1 { font-size: 27px; margin-top: 10px; }
+  body.frameless .card.title .persona-line { font-size: 13px; margin-top: 12px; }
+  body.frameless .card.title .slide-ref { margin-top: 16px; font-size: 11px; }
+  body.frameless .tabs { background: #071a2e; padding: 0 10px; }
+  body.frameless .tab { font-size: 11px; padding: 8px 6px 7px; }
+  body.frameless .tab .tnum { width: 17px; height: 17px; margin-right: 6px; font-size: 10px; }
+  body.frameless footer { padding: 6px 16px 8px; background: #071a2e; }
+  body.frameless .counter { font-size: 12px; }
+  body.compact .tabs { padding: 0 18px; }
+  body.frameless .card.is-top { cursor: grab; }
+  body.frameless .card.is-top:active { cursor: grabbing; }
+
+  /* ---- Compact mode: window sized to the card itself ---- */
+  body.compact header { display: none; }
+  body.compact .nav-btn { display: none; }
+  body.compact .stage { padding: 16px 16px 6px; }
+  body.compact .stack {
+    width: calc(100vw - 32px);
+    height: calc(100vh - 74px);
+  }
+  body.compact footer { padding: 8px 18px 14px; }
+  body.compact .hints { display: none; }
+  body.compact .card { padding: 34px 38px; }
+  body.compact .card h2 { font-size: 30px; }
+  body.compact .card.title h1 { font-size: 44px; }
+  body.compact .card .step-badge { font-size: 64px; top: 28px; right: 34px; }
+</style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <img src="flagstar-logo-official.png" alt="Flagstar Bank" onerror="this.style.display='none'" />
+      <div class="divider"></div>
+      <div class="tag">Branch of the Future</div>
+    </div>
+    <div class="powered">Powered by Microsoft</div>
+  </header>
+
+  <nav class="tabs" id="tabs"></nav>
+
+  <div class="stage">
+    <button class="nav-btn prev" id="prevBtn" aria-label="Previous card">&#8592;</button>
+    <div class="stack" id="stack"></div>
+    <button class="nav-btn next" id="nextBtn" aria-label="Next card">&#8594;</button>
+  </div>
+
+  <footer>
+    <div class="counter"><b id="curNum">1</b> / <span id="totNum">14</span></div>
+    <div class="progress"><i id="progFill"></i></div>
+    <div class="hints">
+      <span class="key"><kbd>&#8592;</kbd><kbd>&#8594;</kbd> Navigate</span>
+      <span class="key"><kbd>Click</kbd> Next</span>
+    </div>
+  </footer>
+
+<script>
+const journeys = [
+  {
+    persona: "Flagstar Consumer Branch Manager",
+    tab: "Branch Manager",
+    slide: "Journey 1",
+    title: {
+      kicker: "Persona & Journey",
+      heading: "Flagstar Consumer Branch Manager",
+      personaLine: "<b>Frank</b> &middot; Flagstar Banker &nbsp;|&nbsp; with <b>Jackie Rodriguez</b>, Gold Tier Customer"
+    },
+    steps: [
+      {
+        title: "Jackie Checks In on the Kiosk",
+        desc: "Jackie enters the branch and joins the queue via a Power App on the Surface Pro kiosk. She decides to wait in the lobby.",
+        tech: ["Power Platform", "Surface Pro"],
+        link: { url: "https://orgdf28000a.crm.dynamics.com/main.aspx?appid=aedf8383-df29-f111-8342-002248357e0e", text: "Surface Pro kiosk" }
+      },
+      {
+        title: "Quickly Prepare for the Meeting with Jackie",
+        desc: "Frank finishes with a customer and reviews the queue. He sees Jackie is Gold Tier with a 529 Plan recommendation in Dynamics 365, and uses AI Meeting Prep to get ready fast.",
+        tech: ["Surface Pro", "Phi-4 Mini"]
+      },
+      {
+        title: "Verify Jackie's Identity",
+        desc: "Surface Pro scans Jackie's ID. Using local AI, no PII is sent to the cloud. Verification is confirmed in Dynamics 365.",
+        tech: ["Dynamics 365", "Phi-4 Mini"]
+      },
+      {
+        title: "Discuss the 529 Plan & Loop In the Advisor",
+        desc: "Frank recommends a 529 Plan and creates a task in Dynamics 365 for Alan (Branch Advisor) to schedule a follow-up meeting with Jackie.",
+        tech: ["Dynamics 365"]
+      },
+      {
+        title: "Assist Jackie with a Check Deposit",
+        desc: "Surface Pro scans and verifies the check's authenticity, submits the transaction to core banking, and automatically posts it to Dynamics 365 as an activity.",
+        tech: ["Surface Pro", "Dynamics 365"]
+      },
+      {
+        title: "Jackie Leaves a Happy Customer",
+        desc: "Jackie leaves happy. As Frank walks to his next task, he checks his calendar and sees Sarah Johnson has an appointment — prepping while still moving about the branch.",
+        tech: ["Outlook Calendar", "Surface Pro"]
+      }
+    ]
+  },
+  {
+    persona: "Flagstar Branch Advisor",
+    tab: "Branch Advisor",
+    slide: "Journey 2",
+    title: {
+      kicker: "Persona & Journey",
+      heading: "Flagstar Branch Advisor",
+      personaLine: "<b>Alan</b> &middot; Branch Advisor &nbsp;|&nbsp; with <b>Jackie Rodriguez</b>, Customer"
+    },
+    steps: [
+      {
+        title: "Alan Starts His Day with a Morning Brief",
+        desc: "Alan starts the day with a Morning Brief generated by local AI on his Surface Pro. He sees a new task to meet with Jackie about 529 Plans.",
+        tech: ["Phi-4 Mini", "Surface Laptop 5G"]
+      },
+      {
+        title: "Alan Meets Jackie at a Coffee Shop",
+        desc: "Alan meets Jackie at a coffee shop. The Surface Laptop works securely over 5G without public Wi-Fi. Introductions are made.",
+        tech: ["Surface Laptop 5G"]
+      },
+      {
+        title: "AI Transcription for the Meeting",
+        desc: "With Jackie's consent, Alan transcribes the conversation using local AI, which also feeds him live insights in real time.",
+        tech: ["Phi-4 Mini Local Model"]
+      },
+      {
+        title: "Jackie Moves Her 403B to Flagstar",
+        desc: "Jackie shares her 403B retirement statement. Alan uploads, annotates, and classifies it directly on the Surface device.",
+        tech: ["Surface Laptop 5G"]
+      },
+      {
+        title: "Jackie Opens Two 529 Plans & Signs",
+        desc: "Jackie agrees to two 529 Plans! She reviews beneficiary details and signs the documents with the Surface Pen on Alan's screen.",
+        tech: ["Surface Laptop 5G", "Surface Pen"]
+      },
+      {
+        title: "Jackie Leaves Happy; Meeting Saved to D365",
+        desc: "Local AI generates a full meeting report from the transcript, automatically uploaded to Jackie's Dynamics record. Alan sees his notes on the timeline.",
+        tech: ["Outlook", "Surface Laptop 5G"]
+      }
+    ]
+  }
+];
+
+// Build a flat list of cards: [titleJ1, 6 steps, titleJ2, 6 steps]
+const cards = [];
+journeys.forEach((j, jIdx) => {
+  cards.push({ type: "title", journey: j, jIndex: jIdx });
+  j.steps.forEach((s, i) => {
+    cards.push({ type: "step", journey: j, step: s, index: i + 1, total: j.steps.length, jIndex: jIdx });
+  });
+});
+
+// First card index and card count for each journey.
+const journeyStart = journeys.map((_, jIdx) => cards.findIndex(c => c.jIndex === jIdx));
+const journeyCount = journeys.map((_, jIdx) => cards.filter(c => c.jIndex === jIdx).length);
+
+const tabsEl = document.getElementById("tabs");
+const stack = document.getElementById("stack");
+const prevBtn = document.getElementById("prevBtn");
+const nextBtn = document.getElementById("nextBtn");
+const curNum = document.getElementById("curNum");
+const totNum = document.getElementById("totNum");
+const progFill = document.getElementById("progFill");
+
+let current = 0;
+const VISIBLE_BEHIND = 3;
+
+function esc(str) {
+  return String(str).replace(/&(?!#?\w+;)/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+function buildCard(card) {
+  const el = document.createElement("div");
+  el.className = "card";
+  if (card.type === "title") {
+    el.classList.add("title");
+    const dots = journeys.map((jj, idx) =>
+      `<span class="${jj === card.journey ? "on" : ""}"></span>`).join("");
+    el.innerHTML = `
+      <div class="kicker">${esc(card.journey.title.kicker)}</div>
+      <h1>${esc(card.journey.title.heading)}</h1>
+      <div class="persona-line">${card.journey.title.personaLine}</div>
+      <div class="slide-ref">
+        <span>${esc(card.journey.slide)}</span>
+        <span class="dots">${dots}</span>
+      </div>`;
+  } else {
+    const chips = card.step.tech.map(t => `<span class="chip">${esc(t)}</span>`).join("");
+    let descHtml = esc(card.step.desc);
+    if (card.step.link) {
+      const t = esc(card.step.link.text);
+      descHtml = descHtml.replace(t,
+        `<a class="inlink" href="#" onclick="event.stopPropagation();openExternal('${card.step.link.url}');return false;">${t}</a>`);
+    }
+    el.innerHTML = `
+      <div class="step-badge">${card.index}</div>
+      <div class="eyebrow">Step ${card.index} of ${card.total}
+        <span class="persona">&middot; ${esc(card.journey.persona)}</span>
+      </div>
+      <h2>${esc(card.step.title)}</h2>
+      <p class="desc">${descHtml}</p>
+      <div class="spacer"></div>
+      <div class="chips">${chips}</div>`;
+  }
+  el.addEventListener("click", () => {
+    if (dragMoved) return;              // ignore clicks that were really a window drag
+    if (el.classList.contains("is-top")) next();
+  });
+  return el;
+}
+
+// Distinguish a quick tap (advance) from a press-and-drag (move window).
+// pywebview easy_drag moves the OS window on mousemove; we suppress the
+// resulting click so the card doesn't also flip forward.
+let dragMoved = false;
+let downX = 0, downY = 0;
+document.addEventListener("mousedown", (e) => {
+  dragMoved = false;
+  downX = e.screenX; downY = e.screenY;
+});
+document.addEventListener("mousemove", (e) => {
+  if (e.buttons && (Math.abs(e.screenX - downX) > 4 || Math.abs(e.screenY - downY) > 4)) {
+    dragMoved = true;
+  }
+});
+
+// Open a URL in the system default browser (via pywebview when packaged,
+// or a normal new tab when viewed in a browser).
+function openExternal(url) {
+  try {
+    if (window.pywebview && window.pywebview.api && window.pywebview.api.open_url) {
+      window.pywebview.api.open_url(url);
+      return;
+    }
+  } catch (e) {}
+  window.open(url, "_blank");
+}
+
+// Render all cards once, then just reposition via layout()
+const cardEls = cards.map(buildCard);
+cardEls.forEach(el => stack.appendChild(el));
+
+// Build one tab per journey; clicking a tab jumps to that journey's title card.
+const tabEls = journeys.map((j, jIdx) => {
+  const b = document.createElement("button");
+  b.className = "tab";
+  b.innerHTML = `<span class="tnum">${jIdx + 1}</span>${esc(j.tab || j.persona.replace(/^Flagstar\s+/, ""))}`;
+  b.addEventListener("click", () => {
+    if (dragMoved) return;
+    current = journeyStart[jIdx];
+    layout();
+  });
+  tabsEl.appendChild(b);
+  return b;
+});
+
+function layout() {
+  cardEls.forEach((el, i) => {
+    const diff = i - current;
+    el.classList.toggle("is-top", diff === 0);
+    if (diff < 0) {
+      // swiped away — up and out
+      el.style.transform = `translateY(-70px) scale(1.04)`;
+      el.style.opacity = "0";
+      el.style.filter = "blur(2px)";
+      el.style.zIndex = 0;
+      el.style.pointerEvents = "none";
+    } else if (diff <= VISIBLE_BEHIND) {
+      const y = diff * 20;
+      const s = 1 - diff * 0.045;
+      el.style.transform = `translateY(${y}px) scale(${s})`;
+      el.style.opacity = diff === 0 ? "1" : String(1 - diff * 0.16);
+      el.style.filter = diff === 0 ? "none" : "brightness(0.92)";
+      el.style.zIndex = 100 - diff;
+      el.style.pointerEvents = diff === 0 ? "auto" : "none";
+    } else {
+      el.style.transform = `translateY(${VISIBLE_BEHIND * 20}px) scale(${1 - VISIBLE_BEHIND * 0.045})`;
+      el.style.opacity = "0";
+      el.style.filter = "brightness(0.9)";
+      el.style.zIndex = 0;
+      el.style.pointerEvents = "none";
+    }
+  });
+
+  const jIdx = cards[current].jIndex;
+  tabEls.forEach((t, i) => t.classList.toggle("active", i === jIdx));
+
+  const posInJourney = current - journeyStart[jIdx] + 1;
+  curNum.textContent = posInJourney;
+  totNum.textContent = journeyCount[jIdx];
+  progFill.style.width = (journeyCount[jIdx] > 1
+    ? (posInJourney - 1) / (journeyCount[jIdx] - 1) * 100 : 100) + "%";
+  prevBtn.disabled = current === 0;
+  nextBtn.disabled = current === cards.length - 1;
+}
+
+function next() { if (current < cards.length - 1) { current++; layout(); } }
+function prev() { if (current > 0) { current--; layout(); } }
+
+prevBtn.addEventListener("click", prev);
+nextBtn.addEventListener("click", next);
+
+document.addEventListener("keydown", (e) => {
+  switch (e.key) {
+    case "ArrowRight":
+    case "ArrowDown":
+    case "PageDown":
+    case " ":
+    case "Enter":
+      e.preventDefault(); next(); break;
+    case "ArrowLeft":
+    case "ArrowUp":
+    case "PageUp":
+    case "Backspace":
+      e.preventDefault(); prev(); break;
+    case "Home":
+      e.preventDefault(); current = 0; layout(); break;
+    case "End":
+      e.preventDefault(); current = cards.length - 1; layout(); break;
+  }
+});
+
+layout();
+</script>
+</body>
+</html>

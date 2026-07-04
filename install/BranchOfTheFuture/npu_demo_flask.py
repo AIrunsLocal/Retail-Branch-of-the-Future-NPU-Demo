@@ -689,7 +689,7 @@ def _d365_api_post(path, payload):
 
 # --- Microsoft Graph Integration ---
 _D365_TENANT = "D365DemoTSCE32685848.onmicrosoft.com"
-_GRAPH_APP_ID = "a8d3dbf0-5fdd-4283-9d78-8d3235d6ca99"
+_GRAPH_APP_ID = os.environ.get("GRAPH_APP_ID", "14d82eec-204b-4c2f-b7e8-296a70dab67e")
 _GRAPH_TOKEN_CACHE = None
 _GRAPH_TOKEN_EXPIRY = 0
 _GRAPH_CACHE_FILE = _migrate_token_cache('.graph_token_cache.json')

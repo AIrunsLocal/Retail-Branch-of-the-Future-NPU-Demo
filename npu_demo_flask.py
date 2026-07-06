@@ -1234,7 +1234,58 @@ def _load_foundry(alias, device=None):
     _loaded = mgr.list_loaded_models()
     return mgr, (_loaded[0].id if _loaded else mgr.get_model_info(alias).id)
 
+
+def _direct_foundry_connect():
+    """Connect to an already-running Foundry Local service by discovering its port
+    and the model it is serving, bypassing the catalog-dependent SDK.
+
+    The Foundry Local SDK (FoundryLocalManager) resolves the model alias against the
+    Azure Foundry catalog on init; when that catalog is unreachable the SDK hangs or
+    fails even though a model is already loaded locally (e.g. via `foundry model load`).
+    This path talks straight to the running service's OpenAI-compatible endpoint.
+
+    Returns (base_url, model_id) or None.
+    """
+    import subprocess as _sp, re as _re
+    import requests as _req
+    try:
+        out = (_sp.run(["foundry", "service", "status"],
+                       capture_output=True, text=True, timeout=15).stdout or "")
+    except Exception as _e:
+        print(f"  Direct connect: could not query Foundry service status: {_e}", flush=True)
+        return None
+    m = _re.search(r"127\.0\.0\.1:(\d+)", out)
+    if not m:
+        return None
+    base = f"http://127.0.0.1:{m.group(1)}/v1"
+    try:
+        data = (_req.get(f"{base}/models", timeout=8).json() or {}).get("data") or []
+    except Exception as _e:
+        print(f"  Direct connect: model list query failed: {_e}", flush=True)
+        return None
+    if not data:
+        return None
+    # Prefer a served variant matching the expected alias; else the first served model.
+    _want = MODEL_ALIAS.replace("-", "").lower()
+    model_id = next((e.get("id") for e in data
+                     if e.get("id") and _want in e["id"].replace("-", "").lower()), None)
+    if not model_id:
+        model_id = data[0].get("id")
+    return (base, model_id) if model_id else None
+
 try:
+    # Prefer a direct connection to an already-running Foundry service. This is
+    # catalog-independent, so it keeps working when the Azure Foundry catalog is
+    # unreachable but a model is already loaded locally.
+    _direct = _direct_foundry_connect()
+    if _direct:
+        _base, MODEL_ID = _direct
+        client = OpenAI(base_url=_base, api_key="foundry-local")
+        DEFAULT_MODEL = MODEL_ID
+        FOUNDRY_AVAILABLE = True
+        manager = None
+        print(f"  Loaded via direct endpoint: {MODEL_ID} @ {_base}", flush=True)
+
     from foundry_local.api import DeviceType
     import time as _t_init
     # Explicit device preference order: NPU -> GPU -> whatever SDK picks.
@@ -1242,6 +1293,8 @@ try:
     # (Foundry service still settling, mid-restart, brief contention with another caller).
     _device_order = (("NPU", DeviceType.NPU), ("GPU", DeviceType.GPU), ("default", None))
     for _label, _device in _device_order:
+        if FOUNDRY_AVAILABLE:
+            break
         for _try in range(3):
             try:
                 manager, MODEL_ID = _load_foundry(MODEL_ALIAS, _device)
@@ -1292,6 +1345,16 @@ def _reconnect_foundry():
     """Re-initialize Foundry connection when the service restarts on a new port."""
     global client, manager, DEFAULT_MODEL, MODEL_ID, FOUNDRY_AVAILABLE
     with _reconnect_lock:
+        # Catalog-independent: connect straight to the running service if possible.
+        _direct = _direct_foundry_connect()
+        if _direct:
+            _base, MODEL_ID = _direct
+            client = OpenAI(base_url=_base, api_key="foundry-local")
+            DEFAULT_MODEL = MODEL_ID
+            FOUNDRY_AVAILABLE = True
+            manager = None
+            print(f"  Reconnected to Foundry (direct): {_base} [{MODEL_ID}]", flush=True)
+            return True
         try:
             from foundry_local.api import DeviceType
             for _label, _device in (("NPU", DeviceType.NPU), ("GPU", DeviceType.GPU), ("default", None)):
@@ -6054,6 +6117,14 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
                                 n.classList.remove("persona-dim");
                             }
                         });
+                        // Frank / Branch Manager: also light up the Advisor Assistant
+                        // option below the bubble (it drives his demo flow).
+                        var isBranchMgr = (badge.textContent || "").toLowerCase().indexOf("branch manager") !== -1;
+                        var advisorNav = document.querySelector('.sidebar-nav-item[data-tab="chat"]');
+                        if (advisorNav && isBranchMgr) {
+                            advisorNav.classList.remove("persona-dim");
+                            advisorNav.classList.add("active");
+                        }
                     });
                 });
             })();
@@ -18189,7 +18260,7 @@ _QUEUE_PAGE = r"""<!DOCTYPE html>
     background: #f3f2f1; color: var(--flag-dark); padding: 40px 16px;
   }
   .card {
-    background: #fff; max-width: 1000px; margin: 0 auto; border-radius: 10px;
+    background: #fff; max-width: 1240px; margin: 0 auto; border-radius: 10px;
     box-shadow: 0 8px 40px rgba(0,0,0,.10); padding: 40px 48px 48px;
   }
   .logo { height: 52px; display: block; margin: 0 auto 8px; }
@@ -18214,10 +18285,10 @@ _QUEUE_PAGE = r"""<!DOCTYPE html>
     padding: 10px 8px;
   }
   .action-group {
-    display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; align-items: center;
+    display: flex; flex-wrap: nowrap; gap: 6px; justify-content: center; align-items: center;
   }
   .act {
-    flex: 1 1 auto; min-width: 0; margin: 0;
+    flex: 0 0 auto; min-width: 0; margin: 0;
     padding: clamp(4px, 0.7vw, 8px) clamp(6px, 1vw, 14px);
     font-size: clamp(11px, 1.05vw, 13px); font-weight: 600;
     background: var(--flag-yellow); border: none; border-radius: 4px; cursor: pointer;
@@ -18358,7 +18429,7 @@ def branch_queue_data():
     result = _d365_api_get("/crcab_queues", params={
         "$select": ("crcab_queueid,crcab_customername,crcab_phonenumber,"
                     "crcab_entrytime,crcab_reasonforvisit,crcab_queueposition"),
-        "$orderby": "crcab_entrytime desc",
+        "$orderby": "crcab_entrytime asc",
         "$top": "50",
     })
     queue = []
@@ -20209,7 +20280,8 @@ if __name__ == '__main__':
     print("="*50)
     print(f"Model: {DEFAULT_MODEL}")
     if FOUNDRY_AVAILABLE:
-        print(f"Runtime: Foundry Local ({manager.endpoint})")
+        _endpoint = manager.endpoint if manager is not None else getattr(client, "base_url", "direct endpoint")
+        print(f"Runtime: Foundry Local ({_endpoint})")
     else:
         print("Runtime: Foundry Local (fallback to localhost:5272)")
     if DEMO_MODE:

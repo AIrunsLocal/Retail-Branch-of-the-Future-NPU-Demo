@@ -1265,12 +1265,20 @@ def _direct_foundry_connect():
         return None
     if not data:
         return None
-    # Prefer a served variant matching the expected alias; else the first served model.
+    # Choose the served model. Prefer an NPU variant of the expected alias (the
+    # demo must run on the NPU), then any alias match, then the first served model.
     _want = MODEL_ALIAS.replace("-", "").lower()
-    model_id = next((e.get("id") for e in data
-                     if e.get("id") and _want in e["id"].replace("-", "").lower()), None)
-    if not model_id:
-        model_id = data[0].get("id")
+    _served = [e.get("id") for e in data if e.get("id")]
+    def _norm(s):
+        return s.replace("-", "").lower()
+    def _is_npu(s):
+        n = _norm(s)
+        return "openvinonpu" in n or "qnnnpu" in n
+    model_id = (
+        next((m for m in _served if _want in _norm(m) and _is_npu(m)), None)
+        or next((m for m in _served if _want in _norm(m)), None)
+        or (_served[0] if _served else None)
+    )
     return (base, model_id) if model_id else None
 
 try:

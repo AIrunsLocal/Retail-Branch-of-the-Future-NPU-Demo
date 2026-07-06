@@ -796,9 +796,16 @@ def _graph_get_calendar_today():
     try:
         import requests as _req
         from datetime import datetime, timedelta
-        now = datetime.utcnow()
-        start = now.strftime('%Y-%m-%dT00:00:00Z')
-        end = (now + timedelta(days=1)).strftime('%Y-%m-%dT23:59:59Z')
+        # Use Eastern-local "today" so we return a single day's events (the
+        # Prefer header below declares the timezone, so send naive local ISO,
+        # no trailing 'Z'). Spanning +1 day previously duplicated recurring events.
+        try:
+            from zoneinfo import ZoneInfo
+            now = datetime.now(ZoneInfo("America/New_York"))
+        except Exception:
+            now = datetime.utcnow()
+        start = now.strftime('%Y-%m-%dT00:00:00')
+        end = now.strftime('%Y-%m-%dT23:59:59')
         headers = {"Authorization": f"Bearer {token}",
                    "Prefer": 'outlook.timezone="Eastern Standard Time"'}
         r = _req.get(
@@ -2616,6 +2623,20 @@ def execute_tool(name, arguments):
                 if not graph_events:
                     cal_text = "No calendar events found for today (Outlook)."
                 else:
+                    # Dedup: collapse identical/near-identical events (same subject
+                    # + same start-time HH:MM) that can appear as duplicate entries.
+                    _seen = set()
+                    _deduped = []
+                    for ev in graph_events:
+                        _k = (
+                            (ev.get('subject', '') or '').strip().lower(),
+                            (ev.get('start', {}).get('dateTime', '') or '')[:16],
+                        )
+                        if _k in _seen:
+                            continue
+                        _seen.add(_k)
+                        _deduped.append(ev)
+                    graph_events = _deduped
                     cal_text = f"Today's Calendar from Outlook ({len(graph_events)} events):\n"
                     for ev in graph_events:
                         start = ev.get('start', {}).get('dateTime', '')[:16]

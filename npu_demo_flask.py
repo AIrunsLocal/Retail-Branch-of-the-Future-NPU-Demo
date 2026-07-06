@@ -17963,7 +17963,7 @@ _KIOSK_PAGE = r"""<!DOCTYPE html>
       <label for="name">Name</label>
       <input id="name" autocomplete="off" placeholder="" value="Jackie Rodriguez" />
       <label for="phone">Phone Number</label>
-      <input id="phone" autocomplete="off" inputmode="tel" placeholder="" value="837-888-0000" />
+      <input id="phone" autocomplete="off" inputmode="tel" placeholder="" value="212-888-0000" />
       <label for="reason">Reason for Visit</label>
       <select id="reason">
         <option>New account opening</option>
@@ -17988,7 +17988,7 @@ _KIOSK_PAGE = r"""<!DOCTYPE html>
   function showForm() {
     $('form-view').style.display = 'block';
     $('success-view').style.display = 'none';
-    $('name').value = 'Jackie Rodriguez'; $('phone').value = '837-888-0000'; $('reason').selectedIndex = 2;
+    $('name').value = 'Jackie Rodriguez'; $('phone').value = '212-888-0000'; $('reason').selectedIndex = 2;
     $('err').textContent = ''; $('go').disabled = false; $('name').focus();
   }
   $('go').onclick = async () => {
@@ -18110,6 +18110,70 @@ def _queue_format_time(iso_str):
         return (iso_str or "")[11:16]
 
 
+# Canonical demo customers that should always be waiting in the queue when the
+# Branch Manager opens the view fresh. Times are fixed local check-in times so
+# the queue always looks the same for the demo.
+_QUEUE_SEED_CUSTOMERS = [
+    {"name": "Jackie Rodriguez", "phone": "212-888-0000", "time": "10:55",
+     "reason": "Deposit/Withdraw", "position": 1},
+    {"name": "Sarah Johnson", "phone": "212-555-0142", "time": "10:59",
+     "reason": "Open/Close Account - Existing Customer", "position": 2},
+    {"name": "Michael Chen", "phone": "212-555-0173", "time": "11:04",
+     "reason": "Account Assistance", "position": 3},
+    {"name": "Emily Davis", "phone": "212-555-0198", "time": "11:09",
+     "reason": "Loan/Credit Card", "position": 4},
+]
+
+# Seed once per process so Clear / Reschedule / No Show removals stick during a
+# demo session, while a fresh server start always re-populates the queue.
+_QUEUE_SEEDED = False
+_QUEUE_SEED_LOCK = threading.Lock()
+
+
+def _queue_ensure_seeded():
+    """Reset crcab_queue to exactly the canonical demo customers (once per process).
+
+    Clears any stale rows and recreates the four demo customers so the Branch
+    Manager queue always matches the demo script on a fresh server start.
+    Clear / Reschedule / No Show removals during the session are preserved
+    because seeding only runs once per process. Thread-safe: concurrent
+    /queue/data requests (8s auto-refresh) cannot double-seed.
+    """
+    global _QUEUE_SEEDED
+    if _QUEUE_SEEDED:
+        return
+    with _QUEUE_SEED_LOCK:
+        if _QUEUE_SEEDED:
+            return
+        # Claim the seed up front so concurrent requests skip while we work.
+        _QUEUE_SEEDED = True
+        try:
+            existing = _d365_api_get("/crcab_queues",
+                                     params={"$select": "crcab_queueid", "$top": "200"})
+            for row in ((existing or {}).get("value") or []):
+                qid = row.get("crcab_queueid")
+                if qid:
+                    _d365_api_delete(f"/crcab_queues({qid})")
+            from datetime import datetime as _seed_dt, timezone as _seed_tz
+            for cust in _QUEUE_SEED_CUSTOMERS:
+                hh, mm = cust["time"].split(":")
+                local_dt = _seed_dt.now().astimezone().replace(
+                    hour=int(hh), minute=int(mm), second=0, microsecond=0)
+                entry_utc = local_dt.astimezone(_seed_tz.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+                _d365_api_post("/crcab_queues", {
+                    "crcab_customername": cust["name"],
+                    "crcab_phonenumber": cust["phone"],
+                    "crcab_reasonforvisit": cust["reason"],
+                    "crcab_queueposition": cust["position"],
+                    "crcab_entrytime": entry_utc,
+                    "crcab_estimatedwaittimemin": max(5, cust["position"] * 6),
+                })
+                print(f"[QUEUE] seeded {cust['name']} @ {cust['time']}")
+        except Exception as exc:
+            _QUEUE_SEEDED = False  # allow a retry on the next load if seeding failed
+            print(f"[QUEUE] seed error: {exc}")
+
+
 _QUEUE_PAGE = r"""<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -18146,9 +18210,19 @@ _QUEUE_PAGE = r"""<!DOCTYPE html>
   td { padding: 14px 12px; font-size: 14px; border: 1px solid #e1dfdd; vertical-align: middle; }
   td.name a { color: #0b5cab; text-decoration: underline; cursor: pointer; }
   .tier { white-space: nowrap; }
-  .act { margin: 0 3px; padding: 6px 12px; font-size: 13px; font-weight: 600;
+  td.actions {
+    padding: 10px 8px;
+  }
+  .action-group {
+    display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; align-items: center;
+  }
+  .act {
+    flex: 1 1 auto; min-width: 0; margin: 0;
+    padding: clamp(4px, 0.7vw, 8px) clamp(6px, 1vw, 14px);
+    font-size: clamp(11px, 1.05vw, 13px); font-weight: 600;
     background: var(--flag-yellow); border: none; border-radius: 4px; cursor: pointer;
-    color: var(--flag-dark); }
+    color: var(--flag-dark); white-space: nowrap; text-align: center;
+  }
   .act:hover { filter: brightness(.96); }
   .act:disabled { opacity: .5; cursor: default; }
   .empty { text-align: center; color: #888; padding: 30px; font-size: 15px; }
@@ -18210,10 +18284,12 @@ _QUEUE_PAGE = r"""<!DOCTYPE html>
           + '<td class="center tier">' + (c.tier_icon || '') + ' ' + esc(c.tier) + '</td>'
           + '<td class="center">' + esc(c.checkin_time) + '</td>'
           + '<td>' + esc(c.reason) + '</td>'
-          + '<td class="center">'
+          + '<td class="actions">'
+          + '<div class="action-group">'
           + '<button class="act" data-id="' + esc(c.id) + '" data-action="Clear">Clear</button>'
           + '<button class="act" data-id="' + esc(c.id) + '" data-action="Reschedule">Reschedule</button>'
           + '<button class="act" data-id="' + esc(c.id) + '" data-action="No Show">No Show</button>'
+          + '</div>'
           + '</td></tr>';
       }).join('');
     } catch (e) {
@@ -18278,10 +18354,11 @@ def _queue_resolve_contact_url(name):
 @app.route('/queue/data', methods=['GET'])
 def branch_queue_data():
     """Return the live crcab_queue ordered by position, formatted for the UI."""
+    _queue_ensure_seeded()
     result = _d365_api_get("/crcab_queues", params={
         "$select": ("crcab_queueid,crcab_customername,crcab_phonenumber,"
                     "crcab_entrytime,crcab_reasonforvisit,crcab_queueposition"),
-        "$orderby": "crcab_queueposition asc",
+        "$orderby": "crcab_entrytime desc",
         "$top": "50",
     })
     queue = []

@@ -8392,6 +8392,24 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
             };
         })();
 
+        // ── D365 document-signing activity logger (shared by both signature pads) ──
+        var DEMO_CUSTOMER_NAME = "{{DEMO_CUSTOMER_NAME}}";
+        function logSignatureToD365(documentName, sigHash) {
+            try {
+                fetch("/d365/log-transaction", {
+                    method: "POST",
+                    headers: {"Content-Type": "application/json"},
+                    body: JSON.stringify({
+                        customer_name: DEMO_CUSTOMER_NAME,
+                        transaction_type: "Document Signed",
+                        document: documentName,
+                        signature_hash: sigHash || "",
+                        memo: "Signed on-device; signature hashed locally (zero data egress)"
+                    })
+                }).catch(function(err) { console.log("D365 signature log failed:", err); });
+            } catch (e) { console.log("D365 signature log error:", e); }
+        }
+
         // ── Pen Signature Pad ──
         (function() {
             var canvas = document.getElementById("sigCanvas");
@@ -8504,6 +8522,8 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
                         sigHash.textContent = "Document hash: " + (data.hash || "N/A") + "\nTimestamp: " + (data.timestamp || new Date().toISOString());
                         sigConfirm.style.display = "block";
                     }
+                    // Auto-log the signing to the customer's D365 record
+                    logSignatureToD365("Account Agreement", data.hash);
                     // Disable further signing
                     acceptBtn.disabled = true;
                     acceptBtn.textContent = "Signed";
@@ -8570,6 +8590,7 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
                 .then(function(r) { return r.json(); })
                 .then(function(data) {
                     if (sigConfirm && sigHash) { sigHash.textContent = "Document hash: " + (data.hash || "N/A") + "\nTimestamp: " + (data.timestamp || new Date().toISOString()); sigConfirm.style.display = "block"; }
+                    logSignatureToD365("Beneficiary Designation Form", data.hash);
                     acceptBtn.disabled = true; acceptBtn.textContent = "Signed"; acceptBtn.style.opacity = "0.5";
                 })
                 .catch(function() {
@@ -12533,6 +12554,7 @@ def index():
                          .replace("{{ADVISOR_NAME}}", _cfg.get("advisor_name", "")) \
                          .replace("{{ADVISOR_TITLE}}", _cfg.get("advisor_title", "")) \
                          .replace("{{ADVISOR_COMPANY}}", _cfg.get("advisor_company", "")) \
+                         .replace("{{DEMO_CUSTOMER_NAME}}", DEMO_CONFIG.get("customer", {}).get("full_name", "Jackie Marie Rodriguez")) \
                          .replace("{{ADVISOR_PHONE}}", _cfg.get("advisor_phone", "")) \
                          .replace("{{PLACEHOLDER_CLIENT}}", _ind_cfg.get("placeholders", {}).get("client", "e.g. Client Name")) \
                          .replace("{{PLACEHOLDER_LOCATION}}", _ind_cfg.get("placeholders", {}).get("location", "e.g. Meeting Location")) \
@@ -15246,6 +15268,18 @@ def d365_log_transaction():
                     f"Check #: {data.get('check_number', 'N/A')}\n"
                     f"Memo: {data.get('memo', '')}\n\n"
                     f"Processed locally on NPU -- zero data egress"
+                )
+            elif tx_type == "Document Signed":
+                _doc = data.get('document', 'Document')
+                _sig = data.get('signature_hash', '')
+                subject = f"Document Signed - {_doc} ({customer_name})"
+                description = (
+                    f"Transaction: Document Signed\n"
+                    f"Signed by: {customer_name}\n"
+                    f"Document: {_doc}\n"
+                    + (f"Signature hash (SHA-256): {_sig}\n" if _sig else "")
+                    + f"Memo: {data.get('memo', '')}\n\n"
+                    f"Signature captured and hashed on-device -- zero data egress"
                 )
             elif tx_type == "Meeting Notes":
                 subject = f"Meeting Notes - {customer_name}"

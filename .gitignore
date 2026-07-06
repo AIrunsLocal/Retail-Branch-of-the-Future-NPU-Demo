@@ -47,3 +47,6 @@ build/
 
 # LoRA handoff bundle (2.2 GB, not for git)
 marcus_reed_lora_handoff/
+
+# Large build artifacts (exceed GitHub 50MB warning)
+*.msix

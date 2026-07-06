@@ -695,6 +695,29 @@ def _d365_api_post(path, payload):
         print(f"[D365] API POST failed: {e}")
         return None
 
+def _d365_api_delete(path):
+    """Make an authenticated DELETE request to Dataverse Web API."""
+    token = _d365_get_token()
+    if not token:
+        return False
+    try:
+        import requests as _req
+        headers = {
+            "Authorization": f"Bearer {token}",
+            "OData-MaxVersion": "4.0",
+            "OData-Version": "4.0",
+            "Accept": "application/json",
+        }
+        url = _D365_API_URL + path
+        resp = _req.delete(url, headers=headers, timeout=15)
+        if resp.status_code in (200, 204):
+            return True
+        print(f"[D365] API DELETE error {resp.status_code}: {resp.text[:200]}")
+        return False
+    except Exception as e:
+        print(f"[D365] API DELETE failed: {e}")
+        return False
+
 
 # --- Microsoft Graph Integration ---
 # Tenant GUID for the D365DemoTSCE53062325 (Flagstar demo) tenant. Overridable via env.
@@ -4876,7 +4899,7 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
               { title: "Jackie Checks In on the Kiosk",
                 desc: "Jackie enters the branch and joins the queue via a Power App on the Surface Pro kiosk. She decides to wait in the lobby.",
                 tech: ["Power Platform", "Surface Pro"],
-                link: { url: "https://orga5d22543.crm.dynamics.com/main.aspx?appid=17c438c9-bc72-f111-ab0e-70a8a5aecb3f", text: "Surface Pro kiosk" } },
+                link: { url: "http://localhost:5000/kiosk", text: "Surface Pro kiosk" } },
               { title: "Quickly Prepare for the Meeting with Jackie",
                 desc: "Frank finishes with a customer and reviews the queue. He sees Jackie is Gold Tier with a 529 Plan recommendation in Dynamics 365, and uses AI Meeting Prep to get ready fast.",
                 tech: ["Surface Pro", "Phi-4 Mini"] },
@@ -8061,7 +8084,7 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
                     var capturedImg = document.getElementById("capturedImage");
                     var placeholder = document.getElementById("cameraPlaceholder");
                     var camPreview = document.getElementById("cameraPreview");
-                    capturedImg.src = "/demo-assets/jackie_check.png";
+                    showDemoImage(capturedImg, "/demo-assets/jackie_check.png");
                     capturedImg.style.display = "block";
                     if (placeholder) placeholder.style.display = "none";
                     if (camPreview) camPreview.style.display = "none";
@@ -8290,6 +8313,25 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
             if (loadDemoCheckBtn) loadDemoCheckBtn.addEventListener("click", function() { analyzeCheck(DEMO_CHECK_OCR); });
             if (analyzeCheckBtn) analyzeCheckBtn.addEventListener("click", function() { analyzeCheck(null); });
 
+            // Load a bundled demo asset into an <img>, defeating stale browser caches
+            // (e.g. a 404 cached while the server was still warming up) and self-healing
+            // with a single cache-busted retry so the picture never silently blanks mid-demo.
+            function showDemoImage(imgEl, assetPath) {
+                if (!imgEl) return;
+                var bust = function(p) { return p + (p.indexOf("?") === -1 ? "?" : "&") + "cb=" + Date.now(); };
+                imgEl.onerror = function() {
+                    if (imgEl.getAttribute("data-demo-retried") !== "1") {
+                        imgEl.setAttribute("data-demo-retried", "1");
+                        imgEl.src = bust(assetPath);
+                    } else {
+                        imgEl.alt = "Demo image failed to load: " + assetPath;
+                        console.error("Demo image failed to load after retry:", assetPath);
+                    }
+                };
+                imgEl.setAttribute("data-demo-retried", "");
+                imgEl.src = bust(assetPath);
+            }
+
             // -- Demo ID dropdown menu --
             var demoIdBtn = document.getElementById("loadDemoIdBtn");
             var demoIdMenu = document.getElementById("demoIdMenu");
@@ -8317,9 +8359,9 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
                 var placeholder = document.getElementById("cameraPlaceholder");
                 var camPreview = document.getElementById("cameraPreview");
                 if (previewType === "mclovin") {
-                    capturedImg.src = "/demo-assets/mclovin_id.png";
+                    showDemoImage(capturedImg, "/demo-assets/mclovin_id.png");
                 } else if (previewType === "jackie") {
-                    capturedImg.src = "/demo-assets/jackie_rodriguez_id.png";
+                    showDemoImage(capturedImg, "/demo-assets/jackie_rodriguez_id.png");
                 }
                 capturedImg.style.display = "block";
                 if (placeholder) placeholder.style.display = "none";
@@ -11993,7 +12035,12 @@ def serve_demo_assets(filename):
         return "Not found", 404
     with open(resolved, 'rb') as f:
         content = f.read()
-    return Response(content, mimetype=mimetypes[ext])
+    resp = Response(content, mimetype=mimetypes[ext])
+    # Demo assets must never be served from a stale browser cache (e.g. a 404 cached
+    # while the server was still warming up). Always revalidate.
+    resp.headers['Cache-Control'] = 'no-cache, no-store, must-revalidate'
+    resp.headers['Pragma'] = 'no-cache'
+    return resp
 
 
 TESSERACT_DIR = os.path.join(SCRIPT_DIR, 'tesseract')
@@ -17887,6 +17934,267 @@ def kiosk_checkin():
         "reason": reason,
         "source": "live",
     })
+
+
+# --- Branch Manager: Customer Waiting Queue ---
+
+# Customer relationship tier for the queue display. Keyed by lower-cased name
+# substrings; falls back to "Silver" for unknown guests.
+_QUEUE_TIER_MAP = {
+    "jackie rodriguez": "Gold",
+    "sarah johnson": "Silver",
+    "michael chen": "Bronze",
+    "emily davis": "Gold",
+    "marcus lee": "Silver",
+}
+_TIER_ICON = {"Gold": "\U0001F947", "Silver": "\U0001F948", "Bronze": "\U0001F949"}
+
+
+def _queue_tier_for(name):
+    n = (name or "").strip().lower()
+    for key, tier in _QUEUE_TIER_MAP.items():
+        if key in n:
+            return tier
+    return "Silver"
+
+
+def _queue_format_time(iso_str):
+    """Format a stored UTC entry time as a local h:mm AM/PM string."""
+    if not iso_str:
+        return ""
+    try:
+        from datetime import datetime as _dt, timezone as _tz
+        s = iso_str.replace("Z", "+00:00")
+        dt = _dt.fromisoformat(s)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=_tz.utc)
+        local = dt.astimezone()
+        return local.strftime("%I:%M %p").lstrip("0")
+    except Exception:
+        return (iso_str or "")[11:16]
+
+
+_QUEUE_PAGE = r"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Flagstar - Customer Waiting Queue</title>
+<style>
+  :root { --flag-yellow: #FFC20E; --flag-dark: #2b2b2b; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body {
+    font-family: "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    background: #f3f2f1; color: var(--flag-dark); padding: 40px 16px;
+  }
+  .card {
+    background: #fff; max-width: 1000px; margin: 0 auto; border-radius: 10px;
+    box-shadow: 0 8px 40px rgba(0,0,0,.10); padding: 40px 48px 48px;
+  }
+  .logo { height: 52px; display: block; margin: 0 auto 8px; }
+  h1 { color: var(--flag-yellow); text-align: center; font-size: 30px; margin: 12px 0 6px; }
+  .branch { text-align: center; font-size: 17px; font-weight: 600; margin: 0 0 24px; }
+  .toolbar { text-align: center; margin: 0 0 22px; }
+  .d365-btn {
+    display: inline-block; background: #0b5cab; color: #fff; text-decoration: none;
+    padding: 10px 18px; border-radius: 4px; font-size: 14px; font-weight: 600;
+  }
+  .d365-btn:hover { filter: brightness(1.08); }
+  table { width: 100%; border-collapse: collapse; }
+  th {
+    background: var(--flag-yellow); color: var(--flag-dark); font-size: 14px;
+    padding: 14px 12px; text-align: left; border: 1px solid #e6b800;
+  }
+  th.center, td.center { text-align: center; }
+  td { padding: 14px 12px; font-size: 14px; border: 1px solid #e1dfdd; vertical-align: middle; }
+  td.name a { color: #0b5cab; text-decoration: underline; cursor: pointer; }
+  .tier { white-space: nowrap; }
+  .act { margin: 0 3px; padding: 6px 12px; font-size: 13px; font-weight: 600;
+    background: var(--flag-yellow); border: none; border-radius: 4px; cursor: pointer;
+    color: var(--flag-dark); }
+  .act:hover { filter: brightness(.96); }
+  .act:disabled { opacity: .5; cursor: default; }
+  .empty { text-align: center; color: #888; padding: 30px; font-size: 15px; }
+  .toast {
+    position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%);
+    background: #323130; color: #fff; padding: 12px 22px; border-radius: 4px;
+    font-size: 14px; opacity: 0; transition: opacity .25s; pointer-events: none;
+  }
+  .toast.show { opacity: 1; }
+</style>
+</head>
+<body>
+  <div class="card">
+    <img class="logo" src="/logos/flagstar-logo-official.png" alt="Flagstar" />
+    <h1>Customer Waiting Queue</h1>
+    <div class="branch">Flagstar Bank - __BRANCH__</div>
+    <div class="toolbar">
+      <a class="d365-btn" id="jackie-btn" href="__JACKIE_URL__" target="_blank" rel="noopener">
+        Open Jackie R. in D365
+      </a>
+    </div>
+    <table>
+      <thead>
+        <tr>
+          <th>Customer Name</th>
+          <th class="center">Customer Tier</th>
+          <th class="center">Check in Time</th>
+          <th>Reason for Visit</th>
+          <th class="center">Action</th>
+        </tr>
+      </thead>
+      <tbody id="rows">
+        <tr><td class="empty" colspan="5">Loading queue&hellip;</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="toast" id="toast"></div>
+<script>
+  const rowsEl = document.getElementById('rows');
+  const toastEl = document.getElementById('toast');
+  function toast(msg) {
+    toastEl.textContent = msg; toastEl.classList.add('show');
+    setTimeout(() => toastEl.classList.remove('show'), 2200);
+  }
+  function esc(s) {
+    return (s == null ? '' : String(s)).replace(/[&<>"']/g, c =>
+      ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  }
+  async function load() {
+    try {
+      const r = await fetch('/queue/data');
+      const d = await r.json();
+      const items = d.queue || [];
+      if (!items.length) {
+        rowsEl.innerHTML = '<tr><td class="empty" colspan="5">No customers are currently waiting.</td></tr>';
+        return;
+      }
+      rowsEl.innerHTML = items.map(c => {
+        const nameCell = c.d365_url
+          ? '<a href="' + esc(c.d365_url) + '" target="_blank" rel="noopener">' + esc(c.name) + '</a>'
+          : esc(c.name);
+        return '<tr>'
+          + '<td class="name">' + nameCell + '</td>'
+          + '<td class="center tier">' + (c.tier_icon || '') + ' ' + esc(c.tier) + '</td>'
+          + '<td class="center">' + esc(c.checkin_time) + '</td>'
+          + '<td>' + esc(c.reason) + '</td>'
+          + '<td class="center">'
+          + '<button class="act" data-id="' + esc(c.id) + '" data-action="Clear">Clear</button>'
+          + '<button class="act" data-id="' + esc(c.id) + '" data-action="Reschedule">Reschedule</button>'
+          + '<button class="act" data-id="' + esc(c.id) + '" data-action="No Show">No Show</button>'
+          + '</td></tr>';
+      }).join('');
+    } catch (e) {
+      rowsEl.innerHTML = '<tr><td class="empty" colspan="5">Could not load the queue.</td></tr>';
+    }
+  }
+  rowsEl.addEventListener('click', async (ev) => {
+    const btn = ev.target.closest('button.act');
+    if (!btn) return;
+    const id = btn.dataset.id, action = btn.dataset.action;
+    document.querySelectorAll('button.act').forEach(b => b.disabled = true);
+    try {
+      const r = await fetch('/queue/action', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ id, action })
+      });
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.error || 'Action failed');
+      toast(action + ' \u2013 ' + (d.name || 'customer') + ' removed from queue');
+    } catch (e) {
+      toast(e.message);
+    }
+    await load();
+  });
+  load();
+  setInterval(load, 8000);
+</script>
+</body>
+</html>"""
+
+
+@app.route('/queue', methods=['GET'])
+def branch_queue_page():
+    """Branch Manager view of the live customer waiting queue (Flagstar-branded)."""
+    jackie_url = (_D365_ORG_URL + f"/main.aspx?appid={_D365_APP_MODULE_ID}"
+                  f"&forceUCI=1&pagetype=entityrecord&etn=contact"
+                  f"&id={_D365_DEMO_CONTACT_ID}&formid={_D365_CONTACT_FORM_ID}")
+    html = (_QUEUE_PAGE
+            .replace("__BRANCH__", KIOSK_BRANCH_NAME)
+            .replace("__JACKIE_URL__", jackie_url))
+    return render_template_string(html)
+
+
+def _queue_resolve_contact_url(name):
+    """Best-effort: resolve a live D365 contact record deep link by full name."""
+    try:
+        n = (name or "").strip()
+        if not n:
+            return None
+        safe = n.replace("'", "''")
+        res = _d365_api_get("/contacts", params={
+            "$select": "contactid,fullname",
+            "$filter": f"fullname eq '{safe}'",
+            "$top": "1",
+        })
+        if res and res.get("value"):
+            cid = res["value"][0].get("contactid")
+            if cid:
+                return (_D365_ORG_URL + f"/main.aspx?appid={_D365_APP_MODULE_ID}"
+                        f"&forceUCI=1&pagetype=entityrecord&etn=contact"
+                        f"&id={cid}&formid={_D365_CONTACT_FORM_ID}")
+    except Exception:
+        pass
+    return None
+
+
+@app.route('/queue/data', methods=['GET'])
+def branch_queue_data():
+    """Return the live crcab_queue ordered by position, formatted for the UI."""
+    result = _d365_api_get("/crcab_queues", params={
+        "$select": ("crcab_queueid,crcab_customername,crcab_phonenumber,"
+                    "crcab_entrytime,crcab_reasonforvisit,crcab_queueposition"),
+        "$orderby": "crcab_queueposition asc",
+        "$top": "50",
+    })
+    queue = []
+    for row in ((result or {}).get("value") or []):
+        name = row.get("crcab_customername") or "Guest"
+        tier = _queue_tier_for(name)
+        queue.append({
+            "id": row.get("crcab_queueid"),
+            "name": name,
+            "tier": tier,
+            "tier_icon": _TIER_ICON.get(tier, ""),
+            "checkin_time": _queue_format_time(row.get("crcab_entrytime")),
+            "reason": row.get("crcab_reasonforvisit") or "General banking question",
+            "position": row.get("crcab_queueposition") or 0,
+            "d365_url": _queue_resolve_contact_url(name),
+        })
+    return jsonify({"queue": queue, "count": len(queue)})
+
+
+@app.route('/queue/action', methods=['POST'])
+def branch_queue_action():
+    """Resolve a queue entry (Clear / Reschedule / No Show) by removing the live row."""
+    data = request.json or {}
+    qid = (data.get("id") or "").strip()
+    action = (data.get("action") or "Clear").strip()
+    if not qid:
+        return jsonify({"error": "Queue id is required"}), 400
+
+    name = None
+    lookup = _d365_api_get(f"/crcab_queues({qid})", params={"$select": "crcab_customername"})
+    if lookup:
+        name = lookup.get("crcab_customername")
+
+    ok = _d365_api_delete(f"/crcab_queues({qid})")
+    if not ok:
+        return jsonify({"error": "Could not update Dynamics 365."}), 502
+
+    print(f"[QUEUE] {action}: {name or qid} removed from queue")
+    return jsonify({"status": "ok", "action": action, "name": name})
 
 
 # --- Branch Concierge Routes ---

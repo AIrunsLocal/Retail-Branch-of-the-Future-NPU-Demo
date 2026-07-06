@@ -40,4 +40,8 @@ branches:
     city: "Troy"
     state: "MI"
 
+# Use the repo's base demo_data folder (finserv-banking subfolder is not populated)
+demo_data:
+  path: "demo_data"
+
 # Everything else inherited from zava-financial -> financial-services/banking -> financial-services

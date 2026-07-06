@@ -562,7 +562,7 @@ _seed_demo_arrivals()
 # --- Dynamics 365 / MSAL Integration ---
 _D365_ORG_URL = "https://orgdf28000a.crm.dynamics.com"
 _D365_API_URL = _D365_ORG_URL + "/api/data/v9.2"
-_D365_APP_ID = _D365_ORG_URL + "/main.aspx?appid=c22cb86f-ff3c-f111-88b5-002248357e0e"
+_D365_APP_ID = _D365_ORG_URL + "/main.aspx?appid=aedf8383-df29-f111-8342-002248357e0e"
 _D365_TOKEN_CACHE = None  # Cached access token
 _D365_TOKEN_EXPIRY = 0    # Unix timestamp when token expires
 
@@ -603,31 +603,15 @@ def _d365_get_token():
                 print("[D365] Token acquired silently (cached)")
                 return _D365_TOKEN_CACHE
 
-        # Device code flow -- user authenticates in browser
-        flow = app.initiate_device_flow(scopes=scope)
-        if "user_code" not in flow:
-            print(f"[D365] Device flow failed: {flow}")
-            return None
-
-        print(f"\n{'='*60}")
-        print(f"  D365 Authentication Required")
-        print(f"  Go to: {flow['verification_uri']}")
-        print(f"  Enter code: {flow['user_code']}")
-        print(f"{'='*60}\n")
-
-        result = app.acquire_token_by_device_flow(flow)
-        if "access_token" in result:
-            _D365_TOKEN_CACHE = result["access_token"]
-            _D365_TOKEN_EXPIRY = _time.time() + result.get("expires_in", 3600)
-            # Save cache for next time
-            if cache.has_state_changed:
-                with open(cache_file, 'w') as f:
-                    f.write(cache.serialize())
-            print("[D365] Token acquired via device code flow")
-            return _D365_TOKEN_CACHE
-        else:
-            print(f"[D365] Token acquisition failed: {result.get('error_description', 'Unknown error')}")
-            return None
+        # No valid cached token. Do NOT trigger interactive device-code flow
+        # here -- acquire_token_by_device_flow() blocks (polls) for ~15 minutes
+        # waiting for the user to authenticate in a browser, which would hang
+        # the calling request (e.g. logging a check deposit during a live demo).
+        # Interactive auth is handled separately by the POST /d365/authenticate
+        # endpoint, which runs the device-code flow on a background thread.
+        # Return None so callers fall back to the demo response immediately.
+        print("[D365] No cached token -- run POST /d365/authenticate to connect. Using demo fallback.")
+        return None
     except ImportError:
         print("[D365] MSAL not installed -- pip install msal")
         return None
@@ -1136,6 +1120,55 @@ else:
     DEVICE_LABEL = "Microsoft Surface + Copilot+ PC"
     EDITION_TAG  = "Intel Edition"
 
+# --- Power-aware backend selection (GPU on AC / NPU on battery) ---
+# When plugged in, prefer the GPU variant for maximum throughput; when on
+# battery, prefer the NPU variant for power efficiency. A background monitor
+# hot-swaps the backend live when the power source changes. Disable with
+# BOTF_POWER_SWITCH=0.
+POWER_AWARE_BACKEND = os.environ.get("BOTF_POWER_SWITCH", "1").lower() not in ("0", "false", "no")
+POWER_SOURCE = "unknown"     # "AC" | "battery" | "unknown"
+CURRENT_DEVICE = None        # "NPU" | "GPU" | "default"
+_LOADED_VARIANTS = {}        # label -> concrete model id, populated as variants are loaded
+
+def _get_power_source():
+    """Return 'AC' if plugged into wall power, 'battery' if running on battery,
+    or 'unknown' (e.g. desktop with no battery, or query failed). Windows only."""
+    try:
+        import ctypes as _c
+
+        class _SPS(_c.Structure):
+            _fields_ = [
+                ("ACLineStatus", _c.c_byte),
+                ("BatteryFlag", _c.c_byte),
+                ("BatteryLifePercent", _c.c_byte),
+                ("SystemStatusFlag", _c.c_byte),
+                ("BatteryLifeTime", _c.c_ulong),
+                ("BatteryFullLifeTime", _c.c_ulong),
+            ]
+
+        s = _SPS()
+        if not _c.windll.kernel32.GetSystemPowerStatus(_c.byref(s)):
+            return "unknown"
+        if s.ACLineStatus == 1:
+            return "AC"
+        if s.ACLineStatus == 0:
+            return "battery"
+        return "unknown"
+    except Exception:
+        return "unknown"
+
+def _device_pref_order():
+    """Return (power_source, ordered_device_list) honoring the current power state.
+    On AC -> GPU first; on battery/unknown -> NPU first. Each entry is (label, DeviceType|None)."""
+    from foundry_local.api import DeviceType
+    src = _get_power_source()
+    gpu = ("GPU", DeviceType.GPU)
+    npu = ("NPU", DeviceType.NPU)
+    default = ("default", None)
+    if POWER_AWARE_BACKEND and src == "AC":
+        return src, (gpu, npu, default)
+    return src, (npu, gpu, default)
+
 # --- Model selection per silicon ---
 # On Intel: phi-4-mini runs on NPU natively via OpenVINO.
 # On Qualcomm: phi-3.5-mini and phi-3-mini QNN NPU variants crash on inference.
@@ -1146,6 +1179,16 @@ if SILICON == "qualcomm":
 else:
     MODEL_ALIAS = "phi-4-mini"
     MODEL_LABEL = "Phi-4 Mini"
+
+# Concrete per-device model variants used for power-aware backend switching.
+# Loading by explicit variant id is the only reliable way to pin the accelerator.
+if SILICON == "qualcomm":
+    _DEVICE_VARIANT = {"NPU": "qwen2.5-7b-instruct-qnn-npu"}
+else:
+    _DEVICE_VARIANT = {
+        "NPU": "phi-4-mini-instruct-openvino-npu",
+        "GPU": "phi-4-mini-instruct-openvino-gpu",
+    }
 
 # --- Elevation check (RunAsAdmin breaks Foundry named-pipe IPC) ---
 try:
@@ -1168,9 +1211,20 @@ FOUNDRY_AVAILABLE = False
 MODEL_ID = None
 manager = None
 
-def _load_foundry(alias, device=None):
-    """Init FoundryLocalManager for alias, optionally pinned to a device. Returns (manager, model_id)."""
+def _load_foundry(alias, device=None, label=None):
+    """Init FoundryLocalManager and return (manager, model_id).
+
+    When label is 'NPU'/'GPU' and a concrete per-device variant is known, load THAT
+    specific variant by id (device hints alone don't force it — list_loaded_models
+    returns whatever is already resident, so we must pin the exact variant)."""
     from foundry_local import FoundryLocalManager
+    variant = _DEVICE_VARIANT.get(label) if label else None
+    if variant:
+        mgr = FoundryLocalManager(variant)
+        for m in mgr.list_loaded_models():
+            if variant in m.id.lower():
+                return mgr, m.id
+        return mgr, variant
     mgr = FoundryLocalManager(alias, device=device) if device is not None else FoundryLocalManager(alias)
     # Prefer the actually-loaded variant over alias-resolved (alias may resolve to NPU even on GPU device)
     _loaded = mgr.list_loaded_models()
@@ -1179,17 +1233,21 @@ def _load_foundry(alias, device=None):
 try:
     from foundry_local.api import DeviceType
     import time as _t_init
-    # Explicit device preference order: NPU -> GPU -> whatever SDK picks.
+    # Power-aware device preference: on AC -> GPU first, on battery -> NPU first.
     # Each device gets up to 3 attempts with 1s backoff to ride out transient blips
     # (Foundry service still settling, mid-restart, brief contention with another caller).
-    _device_order = (("NPU", DeviceType.NPU), ("GPU", DeviceType.GPU), ("default", None))
+    POWER_SOURCE, _device_order = _device_pref_order()
+    print(f"  Power source: {POWER_SOURCE} -> preferring {_device_order[0][0]} backend", flush=True)
     for _label, _device in _device_order:
         for _try in range(3):
             try:
-                manager, MODEL_ID = _load_foundry(MODEL_ALIAS, _device)
+                manager, MODEL_ID = _load_foundry(MODEL_ALIAS, _device, _label)
                 client = OpenAI(base_url=manager.endpoint, api_key=manager.api_key)
                 DEFAULT_MODEL = MODEL_ID
                 FOUNDRY_AVAILABLE = True
+                CURRENT_DEVICE = _label
+                if _label in _DEVICE_VARIANT:
+                    _LOADED_VARIANTS[_label] = MODEL_ID
                 print(f"  Loaded via SDK ({_label}, try {_try + 1}): {MODEL_ID} @ {manager.endpoint}", flush=True)
                 break
             except Exception as _err:
@@ -1231,17 +1289,19 @@ import threading as _threading
 _reconnect_lock = _threading.Lock()
 
 def _reconnect_foundry():
-    """Re-initialize Foundry connection when the service restarts on a new port."""
-    global client, manager, DEFAULT_MODEL, MODEL_ID, FOUNDRY_AVAILABLE
+    """Re-initialize Foundry connection when the service restarts on a new port.
+    Honors the current power source when choosing which device to reconnect to."""
+    global client, manager, DEFAULT_MODEL, MODEL_ID, FOUNDRY_AVAILABLE, CURRENT_DEVICE, POWER_SOURCE
     with _reconnect_lock:
         try:
-            from foundry_local.api import DeviceType
-            for _label, _device in (("NPU", DeviceType.NPU), ("GPU", DeviceType.GPU), ("default", None)):
+            POWER_SOURCE, _order = _device_pref_order()
+            for _label, _device in _order:
                 try:
-                    manager, MODEL_ID = _load_foundry(MODEL_ALIAS, _device)
+                    manager, MODEL_ID = _load_foundry(MODEL_ALIAS, _device, _label)
                     client = OpenAI(base_url=manager.endpoint, api_key=manager.api_key)
                     DEFAULT_MODEL = MODEL_ID
                     FOUNDRY_AVAILABLE = True
+                    CURRENT_DEVICE = _label
                     print(f"  Reconnected to Foundry ({_label}): {manager.endpoint} [{MODEL_ID}]", flush=True)
                     return True
                 except Exception:
@@ -1251,6 +1311,75 @@ def _reconnect_foundry():
         except Exception as e:
             print(f"  Reconnect failed: {e}", flush=True)
             return False
+
+def _prewarm_variant(label):
+    """Ensure the model variant for `label` (NPU/GPU) is loaded in Foundry and
+    record its concrete id. Foundry serves every loaded variant on the SAME endpoint,
+    so once both are resident a runtime switch is just an id swap (no reload/hang)."""
+    global _LOADED_VARIANTS
+    variant = _DEVICE_VARIANT.get(label)
+    if not variant or label in _LOADED_VARIANTS:
+        return _LOADED_VARIANTS.get(label)
+    try:
+        from foundry_local import FoundryLocalManager
+        _mgr = FoundryLocalManager(variant)  # loads the variant if not already resident
+        _id = variant
+        for m in _mgr.list_loaded_models():
+            if variant in m.id.lower():
+                _id = m.id
+                break
+        _LOADED_VARIANTS[label] = _id
+        print(f"  Pre-warmed {label} variant: {_id}", flush=True)
+        return _id
+    except Exception as e:
+        print(f"  Pre-warm {label} failed: {type(e).__name__}: {e}", flush=True)
+        return None
+
+def _prewarm_all_variants():
+    """Background: pre-load every known device variant so switching is instant."""
+    for _lbl in _DEVICE_VARIANT:
+        _prewarm_variant(_lbl)
+
+def _switch_backend(target_label):
+    """Hot-swap the active accelerator (GPU<->NPU) by changing which loaded model
+    id we send to Foundry. Both variants share one endpoint, so this is instant and
+    never re-creates the manager/client (that re-creation is what could hang)."""
+    global DEFAULT_MODEL, MODEL_ID, CURRENT_DEVICE
+    target_id = _LOADED_VARIANTS.get(target_label) or _prewarm_variant(target_label)
+    if not target_id:
+        print(f"  Backend switch to {target_label} failed: variant not available", flush=True)
+        return False
+    MODEL_ID = target_id
+    DEFAULT_MODEL = target_id
+    CURRENT_DEVICE = target_label
+    print(f"  Backend switched to {target_label}: {target_id}", flush=True)
+    return True
+
+def _power_monitor_loop():
+    """Background thread: watch the AC/battery state and hot-swap the backend
+    (GPU on AC, NPU on battery) when the power source changes."""
+    global POWER_SOURCE
+    if not POWER_AWARE_BACKEND:
+        return
+    # Make sure both variants are resident before the first switch is needed.
+    _prewarm_all_variants()
+    _last = POWER_SOURCE
+    while True:
+        _time.sleep(3)
+        try:
+            _src = _get_power_source()
+            POWER_SOURCE = _src
+            if _src == "unknown" or _src == _last:
+                continue
+            _target_label = "GPU" if _src == "AC" else "NPU"
+            _last = _src
+            if _target_label == CURRENT_DEVICE:
+                continue
+            print(f"  Power source changed to {_src} -> switching to {_target_label}", flush=True)
+            _switch_backend(_target_label)
+        except Exception as _e:
+            print(f"  Power monitor error: {_e}", flush=True)
+
 
 def foundry_chat(retries=1, **kwargs):
     """Wrapper around client.chat.completions.create with auto-reconnect.
@@ -1559,14 +1688,9 @@ def _sig_unmanaged_chronic(customer_data):
     return False
 
 
-def _marcus_chat(user_message, history=None):
-    """Chat via Marcus Reed persona on stock model + system prompt.
-    Always enriches with web search results when a search provider is configured.
-    Marcus stays in character — search results are context, not personality.
-    Returns (response_text, elapsed_seconds, search_performed)."""
-    if not _MARCUS_AVAILABLE:
-        return "Marcus Reed persona is not configured. Check configs/personas/marcus_reed.yaml.", 0.0, False
-
+def _marcus_build_messages(user_message, history=None):
+    """Build the (messages, search_performed) tuple for a Marcus Reed turn,
+    including web-search enrichment. Shared by streaming and non-streaming paths."""
     # --- Web search enrichment (runs for every message) ---
     web_context = ""
     search_performed = False
@@ -1611,6 +1735,18 @@ def _marcus_chat(user_message, history=None):
             content = msg.get("content", "")[:200]  # truncate old messages
             messages.append({"role": msg.get("role", "user"), "content": content})
     messages.append({"role": "user", "content": enriched_message[:1200]})
+    return messages, search_performed
+
+
+def _marcus_chat(user_message, history=None):
+    """Chat via Marcus Reed persona on stock model + system prompt.
+    Always enriches with web search results when a search provider is configured.
+    Marcus stays in character — search results are context, not personality.
+    Returns (response_text, elapsed_seconds, search_performed)."""
+    if not _MARCUS_AVAILABLE:
+        return "Marcus Reed persona is not configured. Check configs/personas/marcus_reed.yaml.", 0.0, False
+
+    messages, search_performed = _marcus_build_messages(user_message, history)
 
     start = _time.time()
     response = foundry_chat(
@@ -2590,11 +2726,27 @@ def execute_tool(name, arguments):
             # Fallback to local calendar
             if not client_meeting:
                 events = parse_ics(os.path.join(MY_DAY_DIR, 'calendar.ics'))
-                for ev in events:
-                    summary = (ev.get('summary', '') or '').lower()
-                    if any(kw in summary for kw in ['client', 'meeting', 'jackie', 'henderson', 'rodriguez', 'portfolio', 'consultation']):
-                        client_meeting = ev
-                        break
+                # If a specific client was requested, match their meeting by name first
+                if requested_name:
+                    _name_tokens = [t for t in requested_name.split() if len(t) > 2]
+                    for ev in events:
+                        summary = (ev.get('summary', '') or '').lower()
+                        if any(skip in summary for skip in _skip_words):
+                            continue
+                        combined = summary + ' ' + (ev.get('description', '') or '').lower()
+                        if requested_name in combined or any(tok in combined for tok in _name_tokens):
+                            client_meeting = ev
+                            break
+                # Otherwise (or if the requested name isn't on the calendar),
+                # pick the first non-internal client meeting
+                if not client_meeting:
+                    for ev in events:
+                        summary = (ev.get('summary', '') or '').lower()
+                        if any(skip in summary for skip in _skip_words):
+                            continue
+                        if any(kw in summary for kw in ['client', 'meeting', 'jackie', 'henderson', 'rodriguez', 'portfolio', 'consultation']):
+                            client_meeting = ev
+                            break
 
             if not client_meeting:
                 return {"success": True, "output": "No client meetings found on today's calendar."}
@@ -4703,6 +4855,7 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
         <div class="perf-row"><span class="perf-label">CPU</span><div class="perf-bar-track"><div class="perf-bar-fill cpu" id="perfCpuBar" style="width:0%"></div></div><span class="perf-value cpu" id="perfCpuVal">0%</span></div>
         <div class="perf-row"><span class="perf-label">GPU</span><div class="perf-bar-track"><div class="perf-bar-fill gpu" id="perfGpuBar" style="width:0%"></div></div><span class="perf-value gpu" id="perfGpuVal">0%</span></div>
         <div class="perf-row"><span class="perf-label">NPU</span><div class="perf-bar-track"><div class="perf-bar-fill npu" id="perfNpuBar" style="width:0%"></div></div><span class="perf-value npu" id="perfNpuVal">0%</span></div>
+        <div class="perf-row" style="justify-content:space-between;margin-top:2px;"><span class="perf-label">Active</span><span class="perf-value" id="perfBackendVal" style="font-weight:600;">--</span></div>
         <div class="perf-sparkline" id="perfSparkline"></div>
         <div class="perf-spark-label"><span>NPU 30s</span><span>now</span></div>
         <div class="perf-hotkey-hint">Ctrl + Shift + M</div>
@@ -4873,7 +5026,7 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
                   <span class="chip-icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" style="vertical-align:middle;"><path d="M20 21v-2a4 4 0 00-4-4H8a4 4 0 00-4 4v2"/><circle cx="12" cy="7" r="4"/><circle cx="12" cy="7" r="1.5" fill="#f6d107" stroke="none"/></svg></span>
                   <span>Prep Next Client</span>
                 </button>
-                <a class="suggestion-chip" href="https://orgdf28000a.crm.dynamics.com/main.aspx?appid=c22cb86f-ff3c-f111-88b5-002248357e0e&pagetype=genux&id=e62fe4bc-354b-4113-86e8-2653b2b6b3a4" target="_blank" style="text-decoration:none;">
+                <a class="suggestion-chip" href="https://orgdf28000a.crm.dynamics.com/main.aspx?appid=aedf8383-df29-f111-8342-002248357e0e&pagetype=genux&id=726c9410-fe38-44c2-a70c-e3c67b206137" target="_blank" style="text-decoration:none;">
                   <span class="chip-icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" style="vertical-align:middle;"><path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 00-3-3.87"/><path d="M16 3.13a4 4 0 010 7.75"/><circle cx="9" cy="7" r="1.5" fill="#f6d107" stroke="none"/></svg></span>
                   <span>Customer Queue</span>
                 </a>
@@ -4913,9 +5066,18 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
                     <span id="netStatus">Online</span>
                 </div>
                 <div class="topbar-divider"></div>
-                <div class="topbar-status">
-                    <span class="status-dot blue" id="npuDot"></span>
+                <div class="topbar-status" title="On-device NPU accelerator">
+                    <span class="status-dot yellow" id="npuDot"></span>
                     <span id="npuStatus">NPU Ready</span>
+                </div>
+                <div class="topbar-divider"></div>
+                <div class="topbar-status" title="On-device GPU accelerator">
+                    <span class="status-dot yellow" id="gpuDot"></span>
+                    <span id="gpuStatus">GPU Ready</span>
+                </div>
+                <div class="topbar-divider"></div>
+                <div class="topbar-status" id="powerCard" title="Power source">
+                    <span id="powerStatus">&#9889; --</span>
                 </div>
               </div>
               <div class="topbar-right">
@@ -6539,7 +6701,15 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
                                             if (!line.trim()) return;
                                             try {
                                                 var evt = JSON.parse(line);
-                                                if (evt.type === "response") {
+                                                if (evt.type === "token") {
+                                                    clearInterval(stepTimer);
+                                                    currentStep = steps.length;
+                                                    responseText += evt.text || "";
+                                                    var liveHtml = renderSteps();
+                                                    liveHtml += '<div style="border-top:1px solid rgba(var(--brand-accent-rgb),0.15);margin:12px 0;"></div>';
+                                                    liveHtml += '<div>' + mdToHtml(responseText) + ' <span class="spinner" style="width:10px;height:10px;"></span></div>';
+                                                    contentDiv.innerHTML = liveHtml;
+                                                } else if (evt.type === "response") {
                                                     responseText = evt.text || "";
                                                     responseTime = evt.time || "";
                                                     lastAssistantResponse = responseText;
@@ -6851,14 +7021,10 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
 
             function checkConnectivity() {
                 document.getElementById("netStatus").textContent = "Checking...";
-                document.getElementById("npuStatus").textContent = "Checking...";
                 fetch("/connectivity-check").then(function(r) { return r.json(); }).then(function(d) {
                     var netDot = document.getElementById("netDot");
-                    var npuDot = document.getElementById("npuDot");
                     document.getElementById("netStatus").textContent = d.network ? "Online" : "Offline";
                     netDot.className = "status-dot " + (d.network ? "green" : "red");
-                    document.getElementById("npuStatus").textContent = d.npu ? "NPU Ready" : "NPU Down";
-                    npuDot.className = "status-dot " + (d.npu ? "blue" : "red");
                     // Update header badge too
                     var badge = document.getElementById("offlineBadge");
                     if (d.network) {
@@ -7058,6 +7224,30 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
             window.addEventListener("online", updateOnlineStatus);
             window.addEventListener("offline", updateOnlineStatus);
             updateOnlineStatus();
+
+            // Backend (NPU/GPU) + power-source indicators.
+            // Active accelerator = green; the other loaded/ready one = orange.
+            function updateBackendIndicators() {
+                fetch("/health").then(function(r) { return r.json(); }).then(function(d) {
+                    var backend = (d.backend || "").toUpperCase();
+                    var npuDot = document.getElementById("npuDot");
+                    var gpuDot = document.getElementById("gpuDot");
+                    var npuStatus = document.getElementById("npuStatus");
+                    var gpuStatus = document.getElementById("gpuStatus");
+                    var powerEl = document.getElementById("powerStatus");
+                    if (npuDot) npuDot.className = "status-dot " + (backend === "NPU" ? "green" : "yellow");
+                    if (gpuDot) gpuDot.className = "status-dot " + (backend === "GPU" ? "green" : "yellow");
+                    if (npuStatus) npuStatus.textContent = backend === "NPU" ? "NPU Active" : "NPU Ready";
+                    if (gpuStatus) gpuStatus.textContent = backend === "GPU" ? "GPU Active" : "GPU Ready";
+                    if (powerEl) {
+                        if (d.power === "AC") powerEl.innerHTML = "&#128268; Plugged in";
+                        else if (d.power === "battery") powerEl.innerHTML = "&#128267; On battery";
+                        else powerEl.innerHTML = "&#9889; Power: n/a";
+                    }
+                }).catch(function() {});
+            }
+            updateBackendIndicators();
+            setInterval(updateBackendIndicators, 2500);
 
             console.log("All event handlers set up!");
         });
@@ -7301,6 +7491,8 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
             var assistantDiv = addMessage("assistant", '<span class="spinner"></span> Thinking...');
             var contentDiv = assistantDiv.querySelector(".content");
             var htmlParts = [];
+            var streamBuf = "";
+            var streamIdx = -1;
 
             fetch("/chat", {
                 method: "POST",
@@ -7359,9 +7551,20 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
                             setTimeout(checkConnectivity, 2000);
                         }
                     }
+                    else if (evt.type === "token") {
+                        htmlParts = htmlParts.filter(function(p) { return p.indexOf("Thinking...") < 0; });
+                        streamBuf += evt.text || "";
+                        var sHtml = '<div class="stream-live" style="margin-top:8px;">' + streamBuf.replace(/\n/g, "<br>") + ' <span class="spinner" style="width:10px;height:10px;"></span></div>';
+                        if (streamIdx < 0) { streamIdx = htmlParts.length; htmlParts.push(sHtml); }
+                        else { htmlParts[streamIdx] = sHtml; }
+                        contentDiv.innerHTML = htmlParts.join("");
+                        var _cc = document.getElementById("chatContainer");
+                        if (_cc) { _cc.scrollTop = _cc.scrollHeight; }
+                    }
                     else if (evt.type === "response") {
                         // Remove any remaining thinking indicators
-                        htmlParts = htmlParts.filter(function(p) { return p.indexOf("Thinking...") < 0; });
+                        htmlParts = htmlParts.filter(function(p) { return p.indexOf("Thinking...") < 0 && p.indexOf("stream-live") < 0; });
+                        streamBuf = ""; streamIdx = -1;
 
                         var responseText = evt.text || "";
                         lastAssistantResponse = responseText;
@@ -8039,11 +8242,15 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
                     method: "POST",
                     headers: {"Content-Type": "application/json"},
                     body: JSON.stringify({
-                        customer_name: checkData.fields.payer_name || checkData.fields.payee_name || "Unknown",
+                        // Deposit activity belongs to the account holder (payee), not the
+                        // party who wrote the check (payer). e.g. Jackie deposits a check
+                        // from Michigan Power & Light -> log against Jackie.
+                        customer_name: checkData.fields.payee_name || checkData.fields.payer_name || "Unknown",
                         transaction_type: "Check Deposit",
                         amount: checkData.fields.amount_numbers || "0",
                         check_number: checkData.fields.check_number || "N/A",
                         memo: checkData.fields.memo || "",
+                        payer: checkData.fields.payer_name || "",
                         bank: checkData.fields.bank_name || ""
                     })
                 })
@@ -10368,7 +10575,7 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
                             "<br>Customer: " + (data.customer_name || namePart) +
                             "<br>Timestamp: " + (data.timestamp || new Date().toISOString()) +
                             (isLive ? "<br><em>Task created on contact record in Dynamics 365</em>" : "") +
-                            '<br><a href="https://orgdf28000a.crm.dynamics.com/main.aspx?appid=c22cb86f-ff3c-f111-88b5-002248357e0e&forceUCI=1&pagetype=entityrecord&etn=contact&id=5cdc2c3f-ad29-f111-8342-002248357e0e" target="_blank" ' +
+                            '<br><a href="https://orgdf28000a.crm.dynamics.com/main.aspx?appid=aedf8383-df29-f111-8342-002248357e0e&forceUCI=1&pagetype=entityrecord&etn=contact&id=5cdc2c3f-ad29-f111-8342-002248357e0e" target="_blank" ' +
                             'style="display:inline-block;margin-top:8px;padding:8px 20px;background:#0078D4;color:#fff;border:none;border-radius:6px;cursor:pointer;font-weight:600;font-size:0.9em;text-decoration:none;">' +
                             '\u2601 Open in Dynamics 365</a>';
                         resultDiv.style.display = "block";
@@ -11378,6 +11585,17 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
                     document.getElementById("perfGpuVal").textContent = d.gpu + "%";
                     document.getElementById("perfNpuBar").style.width = d.npu + "%";
                     document.getElementById("perfNpuVal").textContent = d.npu + "%";
+
+                    // Active backend + power source badge
+                    var backendEl = document.getElementById("perfBackendVal");
+                    if (backendEl && d.backend) {
+                        var powerTxt = d.power === "AC" ? "&#128268; plugged in"
+                                     : d.power === "battery" ? "&#128267; on battery"
+                                     : "";
+                        var col = d.backend === "GPU" ? "#a855f7" : "#22c55e";
+                        backendEl.innerHTML = '<span style="color:' + col + ';">' + d.backend + '</span>'
+                                            + (powerTxt ? ' <span style="opacity:0.6;font-weight:400;">&middot; ' + powerTxt + '</span>' : '');
+                    }
 
                     // Update NPU sparkline
                     sparkData.push(d.npu);
@@ -13531,11 +13749,33 @@ def chat():
             start = _time.time()
             try:
                 history = data.get("history", [])
-                marcus_response, elapsed, searched = _marcus_chat(message, history)
-                think_time = round(elapsed, 1)
-                yield json.dumps({"type": "think_done", "time": think_time, "web_search": searched}) + "\n"
+                messages, searched = _marcus_build_messages(message, history)
+                # Stream tokens live so the reply types out on whichever backend
+                # (NPU or GPU) is currently active.
+                final_text = ""
+                _cs = _time.time()
+                _stream = foundry_chat(
+                    model=DEFAULT_MODEL,
+                    messages=messages,
+                    max_tokens=512,
+                    temperature=0.3,
+                    stream=True,
+                )
+                for _chunk in _stream:
+                    try:
+                        _delta = _chunk.choices[0].delta.content or ""
+                    except Exception:
+                        _delta = ""
+                    if _delta:
+                        final_text += _delta
+                        yield json.dumps({"type": "token", "text": _delta}) + "\n"
+                _track_model_call(None, _time.time() - _cs)
+                # Safety gate on the assembled text (may replace unsafe content).
+                _is_safe, _filtered = _get_active_safety_gate()(final_text.strip())
+                if not _is_safe:
+                    final_text = _filtered
                 total = round(_time.time() - start, 1)
-                yield json.dumps({"type": "response", "text": marcus_response, "time": total, "web_search": searched}) + "\n"
+                yield json.dumps({"type": "response", "text": final_text.strip(), "time": total, "web_search": searched}) + "\n"
                 yield json.dumps({"type": "done"}) + "\n"
             except Exception as e:
                 print(f"[Marcus] Error: {e}", flush=True)
@@ -13639,18 +13879,29 @@ def chat():
                             + _summary_instruction
                         )},
                     ]
+                final_text = ""
                 try:
                     _call_start2 = _time.time()
-                    followup = foundry_chat(
+                    # Stream tokens as they are generated so the summary appears
+                    # progressively instead of after a ~30s wait on the NPU.
+                    _stream = foundry_chat(
                         model=model,
                         messages=followup_msgs,
                         max_tokens=512,
                         temperature=0.3,
+                        stream=True,
                     )
-                    _track_model_call(followup, _time.time() - _call_start2)
-                    final_text = (followup.choices[0].message.content or "").strip()
+                    for _chunk in _stream:
+                        try:
+                            _delta = _chunk.choices[0].delta.content or ""
+                        except Exception:
+                            _delta = ""
+                        if _delta:
+                            final_text += _delta
+                            yield json.dumps({"type": "token", "text": _delta}) + "\n"
+                    _track_model_call(None, _time.time() - _call_start2)
                 except Exception as e:
-                    final_text = f"Tool executed successfully but the AI summary failed: {e}"
+                    final_text = final_text or f"Tool executed successfully but the AI summary failed: {e}"
                 final_text = re.sub(r'\[/?TOOL_(?:CALL|RESPONSE)\]', '', final_text).strip()
                 total = round(_time.time() - start, 1)
                 yield json.dumps({"type": "response", "text": final_text, "time": total}) + "\n"
@@ -14877,7 +15128,7 @@ def d365_customer_lookup():
             if not customer["recent_activity"]:
                 customer["recent_activity"] = ["No recent activity found"]
 
-            d365_url = _D365_ORG_URL + f"/main.aspx?appid=c22cb86f-ff3c-f111-88b5-002248357e0e&forceUCI=1&pagetype=entityrecord&etn=contact&id={contact_id}"
+            d365_url = _D365_ORG_URL + f"/main.aspx?appid=aedf8383-df29-f111-8342-002248357e0e&forceUCI=1&pagetype=entityrecord&etn=contact&id={contact_id}"
             print(f"[D365] Live lookup found: {customer['full_name']} (ID: {contact_id})")
             return jsonify({
                 "source": "live",
@@ -14914,7 +15165,7 @@ def d365_customer_lookup():
                     "03/10/2026 - Referred by existing member (ID: C-20198)"
                 ]
             },
-            "d365_url": _D365_ORG_URL + "/main.aspx?appid=c22cb86f-ff3c-f111-88b5-002248357e0e&forceUCI=1&pagetype=entityrecord&etn=contact&id=5cdc2c3f-ad29-f111-8342-002248357e0e"
+            "d365_url": _D365_ORG_URL + "/main.aspx?appid=aedf8383-df29-f111-8342-002248357e0e&forceUCI=1&pagetype=entityrecord&etn=contact&id=5cdc2c3f-ad29-f111-8342-002248357e0e"
         })
 
     # Generic fallback for unknown names
@@ -14956,15 +15207,34 @@ def d365_log_transaction():
                 "$top": "1"
             }
         )
+        # Fallback: exact full-name match can miss when a middle name is present
+        # (e.g. check reads "Jackie Marie Rodriguez" but the contact is "Jackie
+        # Rodriguez"). Retry on first + last name tokens.
+        if not (contact_result and contact_result.get("value")):
+            _parts = customer_name.split()
+            if len(_parts) >= 2:
+                _first = _parts[0].replace("'", "''")
+                _last = _parts[-1].replace("'", "''")
+                contact_result = _d365_api_get(
+                    "/contacts",
+                    params={
+                        "$filter": f"contains(fullname,'{_first}') and contains(fullname,'{_last}')",
+                        "$select": "contactid",
+                        "$top": "1"
+                    }
+                )
         if contact_result and contact_result.get("value"):
             contact_id = contact_result["value"][0]["contactid"]
             # Create a task linked to the contact
             tx_type = data.get('transaction_type', 'Activity')
             if tx_type == "Check Deposit":
+                _payer = data.get('payer', '')
                 subject = f"Check Deposit - ${data.get('amount', '0')} (Check #{data.get('check_number', 'N/A')})"
                 description = (
                     f"Transaction: Check Deposit\n"
-                    f"Amount: ${data.get('amount', '0')}\n"
+                    f"Deposited by: {customer_name}\n"
+                    + (f"From (payer): {_payer}\n" if _payer else "")
+                    + f"Amount: ${data.get('amount', '0')}\n"
                     f"Check #: {data.get('check_number', 'N/A')}\n"
                     f"Memo: {data.get('memo', '')}\n\n"
                     f"Processed locally on NPU -- zero data egress"
@@ -17281,12 +17551,17 @@ def _poll_perf_stats():
 
 # Start perf polling thread
 threading.Thread(target=_poll_perf_stats, daemon=True, name="perf-monitor").start()
+# Start power-source monitor (hot-swaps GPU<->NPU on AC/battery change)
+threading.Thread(target=_power_monitor_loop, daemon=True, name="power-monitor").start()
 
 @app.route('/system-stats')
 def system_stats():
     """Return cached system performance stats for the live monitor overlay."""
     with _perf_lock:
-        return jsonify(dict(_perf_stats))
+        _s = dict(_perf_stats)
+    _s["backend"] = CURRENT_DEVICE
+    _s["power"] = POWER_SOURCE
+    return jsonify(_s)
 
 @app.route('/api/polish-email', methods=['POST'])
 def polish_email():
@@ -17451,10 +17726,30 @@ def send_followup_email():
         return jsonify({"error": str(e), "sent": False}), 500
 
 
+@app.route('/backend/switch', methods=['POST'])
+def backend_switch():
+    """Manually force the active accelerator (GPU/NPU) for demos, or 'auto' to
+    re-apply the power-based preference. Instant id swap on the shared endpoint."""
+    data = request.json or {}
+    target = str(data.get("device", "")).upper()
+    if target == "AUTO":
+        target = "GPU" if _get_power_source() == "AC" else "NPU"
+    if target not in _DEVICE_VARIANT:
+        return jsonify({"ok": False, "error": f"Unknown device '{target}'. Use NPU, GPU, or auto."}), 400
+    ok = _switch_backend(target)
+    return jsonify({"ok": ok, "backend": CURRENT_DEVICE, "model": DEFAULT_MODEL, "power": POWER_SOURCE})
+
+
 @app.route('/health')
 def health_check():
     """Returns model readiness status for the warmup overlay."""
-    return jsonify({"ready": MODEL_READY, "model": DEFAULT_MODEL})
+    return jsonify({
+        "ready": MODEL_READY,
+        "model": DEFAULT_MODEL,
+        "backend": CURRENT_DEVICE,
+        "power": POWER_SOURCE,
+        "power_aware": POWER_AWARE_BACKEND,
+    })
 
 @app.route('/api/product-catalog')
 def api_product_catalog():

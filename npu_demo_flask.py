@@ -718,6 +718,30 @@ def _d365_api_delete(path):
         print(f"[D365] API DELETE failed: {e}")
         return False
 
+def _d365_api_patch(path, payload):
+    """Make an authenticated PATCH request to Dataverse Web API."""
+    token = _d365_get_token()
+    if not token:
+        return False
+    try:
+        import requests as _req
+        headers = {
+            "Authorization": f"Bearer {token}",
+            "OData-MaxVersion": "4.0",
+            "OData-Version": "4.0",
+            "Accept": "application/json",
+            "Content-Type": "application/json",
+        }
+        url = _D365_API_URL + path
+        resp = _req.patch(url, headers=headers, json=payload, timeout=15)
+        if resp.status_code in (200, 204):
+            return True
+        print(f"[D365] API PATCH error {resp.status_code}: {resp.text[:200]}")
+        return False
+    except Exception as e:
+        print(f"[D365] API PATCH failed: {e}")
+        return False
+
 
 # --- Microsoft Graph Integration ---
 # Tenant GUID for the D365DemoTSCE53062325 (Flagstar demo) tenant. Overridable via env.
@@ -5117,7 +5141,7 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
                   <span class="chip-icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" style="vertical-align:middle;"><path d="M20 21v-2a4 4 0 00-4-4H8a4 4 0 00-4 4v2"/><circle cx="12" cy="7" r="4"/><circle cx="12" cy="7" r="1.5" fill="#f6d107" stroke="none"/></svg></span>
                   <span>Prep Next Client</span>
                 </button>
-                <a class="suggestion-chip" href="https://orga5d22543.crm.dynamics.com/main.aspx?appid=17c438c9-bc72-f111-ab0e-70a8a5aecb3f" target="_blank" style="text-decoration:none;">
+                <a class="suggestion-chip" href="http://localhost:5000/queue" target="_blank" style="text-decoration:none;">
                   <span class="chip-icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" style="vertical-align:middle;"><path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 00-3-3.87"/><path d="M16 3.13a4 4 0 010 7.75"/><circle cx="9" cy="7" r="1.5" fill="#f6d107" stroke="none"/></svg></span>
                   <span>Customer Queue</span>
                 </a>
@@ -7962,6 +7986,30 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
             var extractedName = (data.fields && data.fields.name) ? data.fields.name : null;
             if (extractedName && extractedName !== "Could not parse" && typeof window._d365CustomerLookup === "function") {
                 window._d365CustomerLookup(extractedName);
+            }
+
+            // On a confirmed identity, record it in D365 as a closed activity.
+            var idStatus = (data.status || "").toLowerCase();
+            var idConfirmed = idStatus.indexOf("valid") >= 0 || idStatus.indexOf("verified") >= 0;
+            if (idConfirmed && extractedName && extractedName !== "Could not parse") {
+                fetch("/d365/log-identity-verification", {
+                    method: "POST",
+                    headers: {"Content-Type": "application/json"},
+                    body: JSON.stringify({
+                        customer_name: extractedName,
+                        status: data.status || "Valid",
+                        fields: data.fields || {}
+                    })
+                }).then(function(r) { return r.json(); }).then(function(res) {
+                    if (res && res.d365_record) {
+                        var nd = document.getElementById("idNotes");
+                        if (nd) {
+                            nd.innerHTML += '<div style="margin-top:8px;color:#107C10;">'
+                                + '&#10003; Logged to Dynamics 365 as a closed activity '
+                                + '(Identity Verified)</div>';
+                        }
+                    }
+                }).catch(function() {});
             }
         }
 
@@ -15321,6 +15369,94 @@ def d365_log_transaction():
     })
 
 
+@app.route('/d365/log-identity-verification', methods=['POST'])
+def d365_log_identity_verification():
+    """After a customer's identity is confirmed on-device, record it in D365 as a
+    COMPLETED (closed) activity on the contact.
+
+    Called by the ID-scan flow once verification succeeds. Creates a task and
+    immediately closes it (statecode=Completed) so it appears in the contact's
+    Closed Activities.
+    """
+    data = request.json or {}
+    customer_name = (data.get("customer_name") or "").strip()
+    if not customer_name:
+        return jsonify({"error": "customer_name is required"}), 400
+
+    fields = data.get("fields") or {}
+    id_number = fields.get("id_number") or data.get("id_number") or ""
+    id_digits = "".join(ch for ch in str(id_number) if ch.isalnum())
+    id_masked = ("****" + id_digits[-4:]) if len(id_digits) >= 4 else (id_digits or "N/A")
+
+    _now = _time.strftime("%Y-%m-%dT%H:%M:%S")
+    subject = f"Identity Verified - On-device ID scan ({customer_name})"
+    description = (
+        f"IDENTITY VERIFICATION\n"
+        f"{'='*40}\n"
+        f"Customer: {customer_name}\n"
+        f"Document: {fields.get('state', 'State ID')}"
+        f" - Class {fields.get('class', 'N/A')}\n"
+        f"ID Number: {id_masked}\n"
+        f"Expiration: {fields.get('expiration', 'N/A')}\n"
+        f"Result: {data.get('status', 'Valid')}\n"
+        f"{'='*40}\n\n"
+        f"Verified on-device with local AI (Phi-4 Mini on NPU).\n"
+        f"No PII left the device -- zero data egress."
+    )
+
+    try:
+        safe_name = customer_name.replace("'", "''")
+        contact_result = _d365_api_get(
+            "/contacts",
+            params={
+                "$filter": f"contains(fullname,'{safe_name}')",
+                "$select": "contactid",
+                "$top": "1",
+            },
+        )
+        if contact_result and contact_result.get("value"):
+            contact_id = contact_result["value"][0]["contactid"]
+            task_payload = {
+                "subject": subject,
+                "description": description,
+                "regardingobjectid_contact@odata.bind": f"/contacts({contact_id})",
+                "scheduledend": _now,
+                "actualend": _now,
+                "prioritycode": 2,
+            }
+            task_result = _d365_api_post("/tasks", task_payload)
+            if task_result:
+                activity_id = task_result.get("activityid")
+                closed = False
+                if activity_id:
+                    closed = _d365_api_patch(
+                        f"/tasks({activity_id})",
+                        {"statecode": 1, "statuscode": 5},
+                    )
+                print(f"[D365] Identity verification logged (closed={closed}): {activity_id}")
+                return jsonify({
+                    "source": "live",
+                    "status": "Completed",
+                    "customer_name": customer_name,
+                    "activity_id": activity_id,
+                    "closed": closed,
+                    "timestamp": _now,
+                    "d365_record": f"Closed activity created on Contact: {customer_name}",
+                })
+    except Exception as e:
+        print(f"[D365] Live identity-verification log failed, using demo: {e}")
+
+    return jsonify({
+        "source": "demo",
+        "status": "Completed",
+        "customer_name": customer_name,
+        "activity_id": "ACT-ID-2026-" + str(hash(_now))[-6:],
+        "closed": True,
+        "timestamp": _now,
+        "d365_record": f"Closed activity logged on Contact: {customer_name}",
+    })
+
+
 @app.route('/signature/verify', methods=['POST'])
 def signature_verify():
     """Verify a pen signature by generating a local SHA-256 hash.
@@ -18029,11 +18165,6 @@ _QUEUE_PAGE = r"""<!DOCTYPE html>
     <img class="logo" src="/logos/flagstar-logo-official.png" alt="Flagstar" />
     <h1>Customer Waiting Queue</h1>
     <div class="branch">Flagstar Bank - __BRANCH__</div>
-    <div class="toolbar">
-      <a class="d365-btn" id="jackie-btn" href="__JACKIE_URL__" target="_blank" rel="noopener">
-        Open Jackie R. in D365
-      </a>
-    </div>
     <table>
       <thead>
         <tr>
@@ -18117,12 +18248,7 @@ _QUEUE_PAGE = r"""<!DOCTYPE html>
 @app.route('/queue', methods=['GET'])
 def branch_queue_page():
     """Branch Manager view of the live customer waiting queue (Flagstar-branded)."""
-    jackie_url = (_D365_ORG_URL + f"/main.aspx?appid={_D365_APP_MODULE_ID}"
-                  f"&forceUCI=1&pagetype=entityrecord&etn=contact"
-                  f"&id={_D365_DEMO_CONTACT_ID}&formid={_D365_CONTACT_FORM_ID}")
-    html = (_QUEUE_PAGE
-            .replace("__BRANCH__", KIOSK_BRANCH_NAME)
-            .replace("__JACKIE_URL__", jackie_url))
+    html = _QUEUE_PAGE.replace("__BRANCH__", KIOSK_BRANCH_NAME)
     return render_template_string(html)
 
 

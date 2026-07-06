@@ -17596,6 +17596,172 @@ def api_product_recommendations():
     return jsonify({"error": "Customer not found"}), 404
 
 
+# --- Kiosk Check-In (writes to Dataverse crcab_queue in the new tenant) ---
+
+KIOSK_BRANCH_NAME = os.environ.get("KIOSK_BRANCH_NAME", "Park Ave Financial Center")
+
+_KIOSK_PAGE = r"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Flagstar Check-In Kiosk</title>
+<style>
+  :root { --flag-yellow: #FFC20E; --flag-dark: #2b2b2b; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    font-family: "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    background: #f3f2f1; color: var(--flag-dark);
+    display: flex; align-items: center; justify-content: center; min-height: 100vh;
+  }
+  .card {
+    background: #fff; width: 560px; max-width: 92vw; border-radius: 10px;
+    box-shadow: 0 8px 40px rgba(0,0,0,.12); padding: 48px 56px 56px; text-align: center;
+  }
+  .logo { height: 46px; margin-bottom: 28px; }
+  h1 { color: var(--flag-yellow); font-size: 34px; letter-spacing: 1px; margin: 0 0 18px;
+       text-shadow: 0 1px 0 rgba(0,0,0,.06); }
+  h2 { font-size: 20px; font-weight: 600; margin: 0 0 26px; }
+  p.sub { font-size: 15px; color: #555; margin: 0 0 26px; }
+  label { display: block; text-align: left; font-size: 13px; color: #444; margin: 16px 0 6px; }
+  input, select {
+    width: 100%; padding: 12px 14px; font-size: 16px; border: 1px solid #c8c6c4;
+    border-radius: 4px; outline: none;
+  }
+  input:focus, select:focus { border-color: var(--flag-yellow); box-shadow: 0 0 0 2px rgba(255,194,14,.35); }
+  button {
+    margin-top: 30px; width: 100%; padding: 14px; font-size: 17px; font-weight: 600;
+    background: var(--flag-yellow); border: none; border-radius: 4px; cursor: pointer;
+    color: var(--flag-dark); transition: filter .15s;
+  }
+  button:hover { filter: brightness(.96); }
+  button:disabled { opacity: .6; cursor: default; }
+  .success { display: none; }
+  .success .check { font-size: 54px; color: #107C10; margin-bottom: 10px; }
+  .err { color: #a80000; font-size: 14px; margin-top: 14px; min-height: 18px; }
+  .foot { margin-top: 22px; font-size: 12px; color: #888; }
+</style>
+</head>
+<body>
+  <div class="card">
+    <img class="logo" src="/logos/flagstar-logo-official.png" alt="Flagstar" />
+    <div id="form-view">
+      <h1>WELCOME!</h1>
+      <h2>Welcome to Flagstar's __BRANCH__</h2>
+      <p class="sub">Please enter your name and phone number to get started.</p>
+      <label for="name">Name</label>
+      <input id="name" autocomplete="off" placeholder="" />
+      <label for="phone">Phone Number</label>
+      <input id="phone" autocomplete="off" inputmode="tel" placeholder="" />
+      <label for="reason">Reason for Visit</label>
+      <select id="reason">
+        <option>New account opening</option>
+        <option>529 college savings discussion</option>
+        <option>Mobile check deposit assistance</option>
+        <option>Mortgage / loan inquiry</option>
+        <option>General banking question</option>
+      </select>
+      <button id="go">Continue</button>
+      <div class="err" id="err"></div>
+    </div>
+    <div class="success" id="success-view">
+      <div class="check">&#10003;</div>
+      <h2 id="welcome-name">You're checked in!</h2>
+      <p class="sub" id="pos-msg">A banker will be with you shortly.</p>
+      <button id="again">Check in another guest</button>
+    </div>
+    <div class="foot">Flagstar Branch of the Future &middot; On-device check-in</div>
+  </div>
+<script>
+  const $ = id => document.getElementById(id);
+  function showForm() {
+    $('form-view').style.display = 'block';
+    $('success-view').style.display = 'none';
+    $('name').value = ''; $('phone').value = ''; $('reason').selectedIndex = 0;
+    $('err').textContent = ''; $('go').disabled = false; $('name').focus();
+  }
+  $('go').onclick = async () => {
+    const name = $('name').value.trim();
+    const phone = $('phone').value.trim();
+    const reason = $('reason').value;
+    if (!name) { $('err').textContent = 'Please enter your name.'; return; }
+    $('go').disabled = true; $('err').textContent = '';
+    try {
+      const r = await fetch('/kiosk/checkin', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ name, phone, reason })
+      });
+      const d = await r.json();
+      if (!r.ok) { throw new Error(d.error || 'Check-in failed'); }
+      $('welcome-name').textContent = "You're checked in, " + name.split(' ')[0] + '!';
+      let msg = 'A banker will be with you shortly.';
+      if (d.queue_position) { msg = 'You are number ' + d.queue_position + ' in the queue. ' + msg; }
+      $('pos-msg').textContent = msg;
+      $('form-view').style.display = 'none';
+      $('success-view').style.display = 'block';
+    } catch (e) {
+      $('err').textContent = e.message; $('go').disabled = false;
+    }
+  };
+  $('again').onclick = showForm;
+  $('name').focus();
+  $('phone').addEventListener('keydown', e => { if (e.key === 'Enter') $('go').click(); });
+</script>
+</body>
+</html>"""
+
+
+@app.route('/kiosk', methods=['GET'])
+def kiosk_page():
+    """Branch lobby self-service check-in kiosk (Flagstar-branded)."""
+    return render_template_string(_KIOSK_PAGE.replace("__BRANCH__", KIOSK_BRANCH_NAME))
+
+
+@app.route('/kiosk/checkin', methods=['POST'])
+def kiosk_checkin():
+    """Create a live check-in record in Dataverse crcab_queue (new tenant).
+
+    This is the front-end that the model-driven kiosk canvas page used to provide;
+    the advisor side reads it via the MCP d365_check_in_queue tool.
+    """
+    data = request.json or {}
+    name = (data.get("name") or "").strip()
+    if not name:
+        return jsonify({"error": "Name is required"}), 400
+    phone = (data.get("phone") or "").strip()
+    reason = (data.get("reason") or "General banking question").strip()
+
+    # Determine next queue position from current live queue
+    next_pos = 1
+    existing = _d365_api_get("/crcab_queues", params={"$select": "crcab_queueposition", "$top": "200"})
+    if existing and existing.get("value"):
+        positions = [r.get("crcab_queueposition") or 0 for r in existing["value"]]
+        next_pos = (max(positions) if positions else 0) + 1
+
+    from datetime import datetime as _now_dt, timezone as _tz
+    payload = {
+        "crcab_customername": name,
+        "crcab_phonenumber": phone,
+        "crcab_reasonforvisit": reason,
+        "crcab_queueposition": next_pos,
+        "crcab_entrytime": _now_dt.now(_tz.utc).isoformat(),
+        "crcab_estimatedwaittimemin": max(5, next_pos * 6),
+    }
+    created = _d365_api_post("/crcab_queues", payload)
+    if not created:
+        return jsonify({"error": "Could not reach Dynamics 365. Check-in was not saved."}), 502
+
+    print(f"[KIOSK] Check-in: {name} ({reason}) -> queue position {next_pos}")
+    return jsonify({
+        "status": "checked_in",
+        "name": name,
+        "queue_position": next_pos,
+        "reason": reason,
+        "source": "live",
+    })
+
+
 # --- Branch Concierge Routes ---
 
 @app.route('/arrivals', methods=['GET'])

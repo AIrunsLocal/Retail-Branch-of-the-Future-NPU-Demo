@@ -17961,14 +17961,14 @@ _KIOSK_PAGE = r"""<!DOCTYPE html>
       <h2>Welcome to Flagstar's __BRANCH__</h2>
       <p class="sub">Please enter your name and phone number to get started.</p>
       <label for="name">Name</label>
-      <input id="name" autocomplete="off" placeholder="" />
+      <input id="name" autocomplete="off" placeholder="" value="Jackie Rodriguez" />
       <label for="phone">Phone Number</label>
-      <input id="phone" autocomplete="off" inputmode="tel" placeholder="" />
+      <input id="phone" autocomplete="off" inputmode="tel" placeholder="" value="837-888-0000" />
       <label for="reason">Reason for Visit</label>
       <select id="reason">
         <option>New account opening</option>
         <option>529 college savings discussion</option>
-        <option>Mobile check deposit assistance</option>
+        <option selected>Check deposit assistance</option>
         <option>Mortgage / loan inquiry</option>
         <option>General banking question</option>
       </select>
@@ -17988,7 +17988,7 @@ _KIOSK_PAGE = r"""<!DOCTYPE html>
   function showForm() {
     $('form-view').style.display = 'block';
     $('success-view').style.display = 'none';
-    $('name').value = ''; $('phone').value = ''; $('reason').selectedIndex = 0;
+    $('name').value = 'Jackie Rodriguez'; $('phone').value = '837-888-0000'; $('reason').selectedIndex = 2;
     $('err').textContent = ''; $('go').disabled = false; $('name').focus();
   }
   $('go').onclick = async () => {

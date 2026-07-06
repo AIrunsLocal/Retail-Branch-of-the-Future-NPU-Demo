@@ -7857,7 +7857,7 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
                     var capturedImg = document.getElementById("capturedImage");
                     var placeholder = document.getElementById("cameraPlaceholder");
                     var camPreview = document.getElementById("cameraPreview");
-                    capturedImg.src = "/demo-assets/jackie_check.png";
+                    showDemoImage(capturedImg, "/demo-assets/jackie_check.png");
                     capturedImg.style.display = "block";
                     if (placeholder) placeholder.style.display = "none";
                     if (camPreview) camPreview.style.display = "none";
@@ -8086,6 +8086,25 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
             if (loadDemoCheckBtn) loadDemoCheckBtn.addEventListener("click", function() { analyzeCheck(DEMO_CHECK_OCR); });
             if (analyzeCheckBtn) analyzeCheckBtn.addEventListener("click", function() { analyzeCheck(null); });
 
+            // Load a bundled demo asset into an <img>, defeating stale browser caches
+            // (e.g. a 404 cached while the server was still warming up) and self-healing
+            // with a single cache-busted retry so the picture never silently blanks mid-demo.
+            function showDemoImage(imgEl, assetPath) {
+                if (!imgEl) return;
+                var bust = function(p) { return p + (p.indexOf("?") === -1 ? "?" : "&") + "cb=" + Date.now(); };
+                imgEl.onerror = function() {
+                    if (imgEl.getAttribute("data-demo-retried") !== "1") {
+                        imgEl.setAttribute("data-demo-retried", "1");
+                        imgEl.src = bust(assetPath);
+                    } else {
+                        imgEl.alt = "Demo image failed to load: " + assetPath;
+                        console.error("Demo image failed to load after retry:", assetPath);
+                    }
+                };
+                imgEl.setAttribute("data-demo-retried", "");
+                imgEl.src = bust(assetPath);
+            }
+
             // -- Demo ID dropdown menu --
             var demoIdBtn = document.getElementById("loadDemoIdBtn");
             var demoIdMenu = document.getElementById("demoIdMenu");
@@ -8113,9 +8132,9 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
                 var placeholder = document.getElementById("cameraPlaceholder");
                 var camPreview = document.getElementById("cameraPreview");
                 if (previewType === "mclovin") {
-                    capturedImg.src = "/demo-assets/mclovin_id.png";
+                    showDemoImage(capturedImg, "/demo-assets/mclovin_id.png");
                 } else if (previewType === "jackie") {
-                    capturedImg.src = "/demo-assets/jackie_rodriguez_id.png";
+                    showDemoImage(capturedImg, "/demo-assets/jackie_rodriguez_id.png");
                 }
                 capturedImg.style.display = "block";
                 if (placeholder) placeholder.style.display = "none";
@@ -11803,7 +11822,12 @@ def serve_demo_assets(filename):
         return "Not found", 404
     with open(resolved, 'rb') as f:
         content = f.read()
-    return Response(content, mimetype=mimetypes[ext])
+    resp = Response(content, mimetype=mimetypes[ext])
+    # Demo assets must never be served from a stale browser cache (e.g. a 404 cached
+    # while the server was still warming up). Always revalidate.
+    resp.headers['Cache-Control'] = 'no-cache, no-store, must-revalidate'
+    resp.headers['Pragma'] = 'no-cache'
+    return resp
 
 
 TESSERACT_DIR = os.path.join(SCRIPT_DIR, 'tesseract')

@@ -5276,6 +5276,10 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
             <div class="poc-banner">&#9888;&#65039; <strong>PROOF OF CONCEPT DEMO</strong> -- {{POC_ID}}</div>
             <div class="auditor-header"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" style="vertical-align:middle;margin-right:6px;"><rect x="2" y="4" width="20" height="16" rx="2"/><circle cx="9" cy="11" r="2.5" fill="#f6d107" stroke="none"/><path d="M15 9h4M15 12h3M15 15h2M5 17c0-2 1.5-3 4-3s4 1 4 3"/></svg> ID &amp; CHECK VERIFY</div>
 
+            <div style="margin: 0 0 15px;">
+                <a class="check-demo-btn" href="https://orgdf28000a.crm.dynamics.com/main.aspx?appid=aedf8383-df29-f111-8342-002248357e0e&pagetype=genux&id=1e8baf47-490d-4beb-ab23-8bf33df426eb&name=Jackie%20Rodriguez&phone=%28248%29%20555-0147" target="_blank" style="text-decoration:none; display:inline-block;"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" style="vertical-align:middle;margin-right:6px;"><path d="M16 21v-2a4 4 0 00-4-4H6a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><polyline points="17 11 19 13 23 9"/><circle cx="9" cy="7" r="1.5" fill="#f6d107" stroke="none"/></svg> Customer Check-In (D365)</a>
+            </div>
+
             <div class="id-mode-switcher">
                 <button class="id-mode-btn active" id="idModeBtn" data-mode="id"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" style="vertical-align:middle;margin-right:6px;"><rect x="2" y="4" width="20" height="16" rx="2"/><circle cx="9" cy="11" r="2.5" fill="#f6d107" stroke="none"/><path d="M15 9h4M15 12h3M15 15h2M5 17c0-2 1.5-3 4-3s4 1 4 3"/></svg> Scan ID</button>
                 <button class="id-mode-btn" id="checkModeBtn" data-mode="check"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" style="vertical-align:middle;margin-right:6px;"><rect x="2" y="5" width="20" height="14" rx="1"/><path d="M2 10h20"/><circle cx="17" cy="15" r="2" fill="#f6d107" stroke="none"/></svg> Scan Check</button>

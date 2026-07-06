@@ -560,18 +560,9 @@ _seed_demo_arrivals()
 
 
 # --- Dynamics 365 / MSAL Integration ---
-# Org URL and tenant are environment-overridable so the demo can be repointed
-# at a new Dataverse environment without code changes.
-_D365_ORG_URL = os.environ.get("D365_ORG_URL", "https://orga5d22543.crm.dynamics.com")
+_D365_ORG_URL = "https://orgdf28000a.crm.dynamics.com"
 _D365_API_URL = _D365_ORG_URL + "/api/data/v9.2"
-# Model-driven app used for "Open in D365" deep links. Default is the provisioned
-# Dynamics 365 Sales Hub in the demo tenant. Overridable via env.
-_D365_APP_MODULE_ID = os.environ.get("D365_APP_MODULE_ID", "17c438c9-bc72-f111-ab0e-70a8a5aecb3f")
-_D365_APP_ID = _D365_ORG_URL + "/main.aspx?appid=" + _D365_APP_MODULE_ID
-# Custom "Flagstar Customer 365" contact form; deep links open the record on this form.
-_D365_CONTACT_FORM_ID = os.environ.get("D365_CONTACT_FORM_ID", "888cd853-f876-f111-ab0e-7ced8d713829")
-# Featured demo contact (Jackie Rodriguez) in the current D365 environment. Overridable via env.
-_D365_DEMO_CONTACT_ID = os.environ.get("D365_DEMO_CONTACT_ID", "ea4c9fde-deea-ed11-a7c5-6045bd06dfde")
+_D365_APP_ID = _D365_ORG_URL + "/main.aspx?appid=c22cb86f-ff3c-f111-88b5-002248357e0e"
 _D365_TOKEN_CACHE = None  # Cached access token
 _D365_TOKEN_EXPIRY = 0    # Unix timestamp when token expires
 
@@ -586,7 +577,7 @@ def _d365_get_token():
         # Use a well-known public client ID for device code flow
         # This is the "Microsoft Azure PowerShell" public client
         client_id = "1950a258-227b-4e31-a9cf-717495945fc2"
-        authority = f"https://login.microsoftonline.com/{_D365_TENANT}"
+        authority = "https://login.microsoftonline.com/D365DemoTSCE32685848.onmicrosoft.com"
         scope = [_D365_ORG_URL + "/.default"]
 
         # Try to load cached token from file
@@ -695,58 +686,10 @@ def _d365_api_post(path, payload):
         print(f"[D365] API POST failed: {e}")
         return None
 
-def _d365_api_delete(path):
-    """Make an authenticated DELETE request to Dataverse Web API."""
-    token = _d365_get_token()
-    if not token:
-        return False
-    try:
-        import requests as _req
-        headers = {
-            "Authorization": f"Bearer {token}",
-            "OData-MaxVersion": "4.0",
-            "OData-Version": "4.0",
-            "Accept": "application/json",
-        }
-        url = _D365_API_URL + path
-        resp = _req.delete(url, headers=headers, timeout=15)
-        if resp.status_code in (200, 204):
-            return True
-        print(f"[D365] API DELETE error {resp.status_code}: {resp.text[:200]}")
-        return False
-    except Exception as e:
-        print(f"[D365] API DELETE failed: {e}")
-        return False
-
-def _d365_api_patch(path, payload):
-    """Make an authenticated PATCH request to Dataverse Web API."""
-    token = _d365_get_token()
-    if not token:
-        return False
-    try:
-        import requests as _req
-        headers = {
-            "Authorization": f"Bearer {token}",
-            "OData-MaxVersion": "4.0",
-            "OData-Version": "4.0",
-            "Accept": "application/json",
-            "Content-Type": "application/json",
-        }
-        url = _D365_API_URL + path
-        resp = _req.patch(url, headers=headers, json=payload, timeout=15)
-        if resp.status_code in (200, 204):
-            return True
-        print(f"[D365] API PATCH error {resp.status_code}: {resp.text[:200]}")
-        return False
-    except Exception as e:
-        print(f"[D365] API PATCH failed: {e}")
-        return False
-
 
 # --- Microsoft Graph Integration ---
-# Tenant GUID for the D365DemoTSCE53062325 (Flagstar demo) tenant. Overridable via env.
-_D365_TENANT = os.environ.get("D365_TENANT", "06fd087a-4afa-4dde-95db-144229abc79d")
-_GRAPH_APP_ID = os.environ.get("GRAPH_APP_ID", "14d82eec-204b-4c2f-b7e8-296a70dab67e")
+_D365_TENANT = "D365DemoTSCE32685848.onmicrosoft.com"
+_GRAPH_APP_ID = "a8d3dbf0-5fdd-4283-9d78-8d3235d6ca99"
 _GRAPH_TOKEN_CACHE = None
 _GRAPH_TOKEN_EXPIRY = 0
 _GRAPH_CACHE_FILE = _migrate_token_cache('.graph_token_cache.json')
@@ -799,8 +742,7 @@ def _graph_get_calendar_today():
         now = datetime.utcnow()
         start = now.strftime('%Y-%m-%dT00:00:00Z')
         end = (now + timedelta(days=1)).strftime('%Y-%m-%dT23:59:59Z')
-        headers = {"Authorization": f"Bearer {token}",
-                   "Prefer": 'outlook.timezone="Eastern Standard Time"'}
+        headers = {"Authorization": f"Bearer {token}"}
         r = _req.get(
             f"https://graph.microsoft.com/v1.0/me/calendarView"
             f"?startDateTime={start}&endDateTime={end}"
@@ -1234,58 +1176,7 @@ def _load_foundry(alias, device=None):
     _loaded = mgr.list_loaded_models()
     return mgr, (_loaded[0].id if _loaded else mgr.get_model_info(alias).id)
 
-
-def _direct_foundry_connect():
-    """Connect to an already-running Foundry Local service by discovering its port
-    and the model it is serving, bypassing the catalog-dependent SDK.
-
-    The Foundry Local SDK (FoundryLocalManager) resolves the model alias against the
-    Azure Foundry catalog on init; when that catalog is unreachable the SDK hangs or
-    fails even though a model is already loaded locally (e.g. via `foundry model load`).
-    This path talks straight to the running service's OpenAI-compatible endpoint.
-
-    Returns (base_url, model_id) or None.
-    """
-    import subprocess as _sp, re as _re
-    import requests as _req
-    try:
-        out = (_sp.run(["foundry", "service", "status"],
-                       capture_output=True, text=True, timeout=15).stdout or "")
-    except Exception as _e:
-        print(f"  Direct connect: could not query Foundry service status: {_e}", flush=True)
-        return None
-    m = _re.search(r"127\.0\.0\.1:(\d+)", out)
-    if not m:
-        return None
-    base = f"http://127.0.0.1:{m.group(1)}/v1"
-    try:
-        data = (_req.get(f"{base}/models", timeout=8).json() or {}).get("data") or []
-    except Exception as _e:
-        print(f"  Direct connect: model list query failed: {_e}", flush=True)
-        return None
-    if not data:
-        return None
-    # Prefer a served variant matching the expected alias; else the first served model.
-    _want = MODEL_ALIAS.replace("-", "").lower()
-    model_id = next((e.get("id") for e in data
-                     if e.get("id") and _want in e["id"].replace("-", "").lower()), None)
-    if not model_id:
-        model_id = data[0].get("id")
-    return (base, model_id) if model_id else None
-
 try:
-    # Prefer a direct connection to an already-running Foundry service. This is
-    # catalog-independent, so it keeps working when the Azure Foundry catalog is
-    # unreachable but a model is already loaded locally.
-    _direct = _direct_foundry_connect()
-    if _direct:
-        _base, MODEL_ID = _direct
-        client = OpenAI(base_url=_base, api_key="foundry-local")
-        DEFAULT_MODEL = MODEL_ID
-        FOUNDRY_AVAILABLE = True
-        manager = None
-        print(f"  Loaded via direct endpoint: {MODEL_ID} @ {_base}", flush=True)
-
     from foundry_local.api import DeviceType
     import time as _t_init
     # Explicit device preference order: NPU -> GPU -> whatever SDK picks.
@@ -1293,8 +1184,6 @@ try:
     # (Foundry service still settling, mid-restart, brief contention with another caller).
     _device_order = (("NPU", DeviceType.NPU), ("GPU", DeviceType.GPU), ("default", None))
     for _label, _device in _device_order:
-        if FOUNDRY_AVAILABLE:
-            break
         for _try in range(3):
             try:
                 manager, MODEL_ID = _load_foundry(MODEL_ALIAS, _device)
@@ -1345,16 +1234,6 @@ def _reconnect_foundry():
     """Re-initialize Foundry connection when the service restarts on a new port."""
     global client, manager, DEFAULT_MODEL, MODEL_ID, FOUNDRY_AVAILABLE
     with _reconnect_lock:
-        # Catalog-independent: connect straight to the running service if possible.
-        _direct = _direct_foundry_connect()
-        if _direct:
-            _base, MODEL_ID = _direct
-            client = OpenAI(base_url=_base, api_key="foundry-local")
-            DEFAULT_MODEL = MODEL_ID
-            FOUNDRY_AVAILABLE = True
-            manager = None
-            print(f"  Reconnected to Foundry (direct): {_base} [{MODEL_ID}]", flush=True)
-            return True
         try:
             from foundry_local.api import DeviceType
             for _label, _device in (("NPU", DeviceType.NPU), ("GPU", DeviceType.GPU), ("default", None)):
@@ -1409,15 +1288,8 @@ if _yaml and os.path.exists(_MARCUS_PERSONA_PATH):
         with open(_MARCUS_PERSONA_PATH, 'r', encoding='utf-8') as _mf:
             _marcus_persona = _yaml.safe_load(_mf)
         _MARCUS_SYSTEM_PROMPT = _marcus_persona.get("system_prompt", "")
-        # Rebrand the persona's company references to match the active brand
-        # (industry packs set DEMO_CONFIG["brand_company"] before this loads).
-        _persona_company = (DEMO_CONFIG.get("brand_company") or "").strip()
-        if _persona_company and _persona_company != "Zava Financial":
-            import re as _re_persona
-            _MARCUS_SYSTEM_PROMPT = _MARCUS_SYSTEM_PROMPT.replace("Zava Financial", _persona_company)
-            _MARCUS_SYSTEM_PROMPT = _re_persona.sub(r"\bZava\b", _persona_company, _MARCUS_SYSTEM_PROMPT)
         _MARCUS_AVAILABLE = True
-        print(f"  Marcus persona loaded: {_marcus_persona.get('name', '?')} ({_marcus_persona.get('title', '?')}) @ {_persona_company or 'Zava Financial'}", flush=True)
+        print(f"  Marcus persona loaded: {_marcus_persona.get('name', '?')} ({_marcus_persona.get('title', '?')})", flush=True)
     except Exception as _pe:
         print(f"  Warning: Marcus persona YAML failed: {_pe}", flush=True)
 
@@ -1718,10 +1590,7 @@ def _marcus_chat(user_message, history=None):
             pass
 
     # --- Build messages ---
-    system = _MARCUS_SYSTEM_PROMPT or (
-        "You are Marcus Reed, a Senior Wealth Advisor at "
-        + ((DEMO_CONFIG.get("brand_company") or "").strip() or "Zava Financial") + "."
-    )
+    system = _MARCUS_SYSTEM_PROMPT or "You are Marcus Reed, a Senior Wealth Advisor at Zava Financial."
 
     # Enrich the user message with web context (if available)
     enriched_message = user_message
@@ -3012,61 +2881,6 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
         .nav-icon { font-size: 1.2em; width: 28px; text-align: center; flex-shrink: 0; margin-right: 10px; }
         .sidebar-label { overflow: hidden; text-overflow: ellipsis; }
         .sidebar-nav-sub { display: block; font-size: 0.65em; opacity: 0.45; font-weight: normal; margin-top: 1px; }
-
-        /* ── Customer Journey (sidebar) ── */
-        .journey-section {
-            margin: 6px 12px 4px; padding: 10px 10px 8px;
-            border-top: 1px solid rgba(255,255,255,0.08);
-            display: flex; flex-direction: column; gap: 8px;
-        }
-        .sidebar.collapsed .journey-section { display: none; }
-        .journey-head {
-            font-size: 0.7em; font-weight: 700; letter-spacing: 0.6px;
-            text-transform: uppercase; color: rgba(255,255,255,0.5);
-        }
-        .journey-tabs { display: flex; gap: 4px; }
-        .journey-tab {
-            flex: 1; background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.1);
-            border-radius: 7px; padding: 5px 4px; cursor: pointer; text-align: center;
-            color: rgba(255,255,255,0.6); font-size: 0.68em; font-weight: 600;
-            transition: all 0.18s; line-height: 1.2;
-        }
-        .journey-tab:hover { background: rgba(255,255,255,0.08); color: #fff; }
-        .journey-tab.active {
-            background: rgba({{BRAND_ACCENT_RGB}},0.14); border-color: rgba({{BRAND_ACCENT_RGB}},0.45);
-            color: #fff;
-        }
-        .journey-card {
-            background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.1);
-            border-radius: 10px; padding: 11px 11px 12px; cursor: pointer;
-            display: flex; flex-direction: column; gap: 7px; transition: background 0.15s;
-        }
-        .journey-card:hover { background: rgba(255,255,255,0.08); }
-        .journey-card h4 {
-            margin: 0; font-size: 0.86em; font-weight: 700; color: #fff; line-height: 1.25;
-        }
-        .journey-card p {
-            margin: 0; font-size: 0.74em; line-height: 1.5; color: rgba(255,255,255,0.72);
-        }
-        .journey-card a.jlink {
-            color: {{BRAND_ACCENT}}; font-weight: 700; text-decoration: underline;
-            text-underline-offset: 2px; cursor: pointer;
-        }
-        .journey-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 1px; }
-        .journey-chip {
-            font-size: 0.62em; font-weight: 600; padding: 2px 7px; border-radius: 20px;
-            background: rgba({{BRAND_ACCENT_RGB}},0.12); color: {{BRAND_ACCENT}};
-            border: 1px solid rgba({{BRAND_ACCENT_RGB}},0.25); white-space: nowrap;
-        }
-        .journey-nav { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
-        .journey-arrow {
-            background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.12);
-            color: #fff; width: 26px; height: 24px; border-radius: 6px; cursor: pointer;
-            font-size: 0.9em; line-height: 1; display: flex; align-items: center; justify-content: center;
-            transition: background 0.15s;
-        }
-        .journey-arrow:hover { background: rgba(255,255,255,0.14); }
-        .journey-counter { font-size: 0.7em; color: rgba(255,255,255,0.5); font-weight: 600; }
 
         .sidebar-footer {
             padding: 14px 18px; border-top: 1px solid rgba(255,255,255,0.06);
@@ -4937,18 +4751,6 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
             <span class="nav-icon">{{TAB_FIELD_ICON}}</span>
             <span class="sidebar-label">{{TAB_FIELD_NAME}}<span class="sidebar-nav-sub">{{TAB_FIELD_SUB}}</span></span>
           </a>
-
-          <!-- ── Customer Journey ── -->
-          <div class="journey-section" id="journeySection">
-            <div class="journey-head">Customer Journey</div>
-            <div class="journey-tabs" id="journeyTabs"></div>
-            <div class="journey-card" id="journeyCard"></div>
-            <div class="journey-nav">
-              <button class="journey-arrow" id="journeyPrev" aria-label="Previous step">&#8592;</button>
-              <span class="journey-counter" id="journeyCounter">1 / 6</span>
-              <button class="journey-arrow" id="journeyNext" aria-label="Next step">&#8594;</button>
-            </div>
-          </div>
         </nav>
 
         <div class="sidebar-footer">
@@ -4976,139 +4778,6 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
           <div class="poc-footer">{{POC_FOOTER}}</div>
         </div>
       </aside>
-
-      <script>
-      (function(){
-        var journeys = [
-          {
-            tab: "Branch Manager",
-            steps: [
-              { title: "Jackie Checks In on the Kiosk",
-                desc: "Jackie enters the branch and joins the queue via a Power App on the Surface Pro kiosk. She decides to wait in the lobby.",
-                tech: ["Power Platform", "Surface Pro"],
-                link: { url: "http://localhost:5000/kiosk", text: "Surface Pro kiosk" } },
-              { title: "Quickly Prepare for the Meeting with Jackie",
-                desc: "Frank finishes with a customer and reviews the queue. He sees Jackie is Gold Tier with a 529 Plan recommendation in Dynamics 365, and uses AI Meeting Prep to get ready fast.",
-                tech: ["Surface Pro", "Phi-4 Mini"] },
-              { title: "Verify Jackie's Identity",
-                desc: "Surface Pro scans Jackie's ID. Using local AI, no PII is sent to the cloud. Verification is confirmed in Dynamics 365.",
-                tech: ["Dynamics 365", "Phi-4 Mini"] },
-              { title: "Discuss the 529 Plan & Loop In the Advisor",
-                desc: "Frank recommends a 529 Plan and creates a task in Dynamics 365 for Alan (Branch Advisor) to schedule a follow-up meeting with Jackie.",
-                tech: ["Dynamics 365"] },
-              { title: "Assist Jackie with a Check Deposit",
-                desc: "Surface Pro scans and verifies the check's authenticity, submits the transaction to core banking, and automatically posts it to Dynamics 365 as an activity.",
-                tech: ["Surface Pro", "Dynamics 365"] },
-              { title: "Jackie Leaves a Happy Customer",
-                desc: "Jackie leaves happy. As Frank walks to his next task, he checks his calendar and sees Sarah Johnson has an appointment \u2014 prepping while still moving about the branch.",
-                tech: ["Outlook Calendar", "Surface Pro"] }
-            ]
-          },
-          {
-            tab: "Branch Advisor",
-            steps: [
-              { title: "Alan Starts His Day with a Morning Brief",
-                desc: "Alan starts the day with a Morning Brief generated by local AI on his Surface Pro. He sees a new task to meet with Jackie about 529 Plans.",
-                tech: ["Phi-4 Mini", "Surface Laptop 5G"] },
-              { title: "Alan Meets Jackie at a Coffee Shop",
-                desc: "Alan meets Jackie at a coffee shop. The Surface Laptop works securely over 5G without public Wi-Fi. Introductions are made.",
-                tech: ["Surface Laptop 5G"] },
-              { title: "AI Transcription for the Meeting",
-                desc: "With Jackie's consent, Alan transcribes the conversation using local AI, which also feeds him live insights in real time.",
-                tech: ["Phi-4 Mini Local Model"] },
-              { title: "Jackie Moves Her 403B to Flagstar",
-                desc: "Jackie shares her 403B retirement statement. Alan uploads, annotates, and classifies it directly on the Surface device.",
-                tech: ["Surface Laptop 5G"] },
-              { title: "Jackie Opens Two 529 Plans & Signs",
-                desc: "Jackie agrees to two 529 Plans! She reviews beneficiary details and signs the documents with the Surface Pen on Alan's screen.",
-                tech: ["Surface Laptop 5G", "Surface Pen"] },
-              { title: "Jackie Leaves Happy; Meeting Saved to D365",
-                desc: "Local AI generates a full meeting report from the transcript, automatically uploaded to Jackie's Dynamics record. Alan sees his notes on the timeline.",
-                tech: ["Outlook", "Surface Laptop 5G"] }
-            ]
-          }
-        ];
-
-        var tabsEl = document.getElementById("journeyTabs");
-        var cardEl = document.getElementById("journeyCard");
-        var counterEl = document.getElementById("journeyCounter");
-        var prevBtn = document.getElementById("journeyPrev");
-        var nextBtn = document.getElementById("journeyNext");
-        if (!tabsEl || !cardEl) return;
-
-        var activeJourney = 0;
-        var stepIndex = [0, 0]; // independent per-journey position
-
-        function esc(s){ return String(s).replace(/&(?!#?\w+;)/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;"); }
-
-        function bodyHtml(step){
-          var html = esc(step.desc);
-          if (step.link && step.link.text) {
-            var t = esc(step.link.text);
-            html = html.replace(t, '<a class="jlink" href="' + step.link.url + '" target="_blank" rel="noopener" onclick="event.stopPropagation();">' + t + '</a>');
-          }
-          return html;
-        }
-
-        function render(){
-          // tabs
-          tabsEl.innerHTML = journeys.map(function(j, i){
-            return '<div class="journey-tab' + (i === activeJourney ? ' active' : '') + '" data-j="' + i + '">' + esc(j.tab) + '</div>';
-          }).join("");
-
-          var j = journeys[activeJourney];
-          var idx = stepIndex[activeJourney];
-          var step = j.steps[idx];
-          var chips = step.tech.map(function(t){ return '<span class="journey-chip">' + esc(t) + '</span>'; }).join("");
-          cardEl.innerHTML =
-            '<h4>' + esc(step.title) + '</h4>' +
-            '<p>' + bodyHtml(step) + '</p>' +
-            '<div class="journey-chips">' + chips + '</div>';
-          counterEl.textContent = (idx + 1) + ' / ' + j.steps.length;
-        }
-
-        function move(delta){
-          var j = journeys[activeJourney];
-          var next = stepIndex[activeJourney] + delta;
-          if (next < 0) next = 0;
-          if (next > j.steps.length - 1) next = j.steps.length - 1;
-          stepIndex[activeJourney] = next;
-          render();
-        }
-
-        tabsEl.addEventListener("click", function(e){
-          var t = e.target.closest(".journey-tab");
-          if (!t) return;
-          activeJourney = parseInt(t.getAttribute("data-j"), 10);
-          render();
-        });
-
-        // Selecting a persona at the top of the sidebar also switches the journey:
-        // Frank / Branch Manager -> Branch Manager journey; Alan -> Branch Advisor journey.
-        var personaSwitcher = document.getElementById("personaSwitcher");
-        if (personaSwitcher) {
-          personaSwitcher.addEventListener("click", function(e){
-            var badge = e.target.closest(".persona-badge");
-            if (!badge) return;
-            var nameEl = badge.querySelector(".persona-name");
-            var roleEl = badge.querySelector(".persona-role");
-            var txt = ((nameEl ? nameEl.textContent : "") + " " + (roleEl ? roleEl.textContent : "")).toLowerCase();
-            var target = null;
-            if (txt.indexOf("branch manager") !== -1) target = 0;
-            else if (txt.indexOf("advisor") !== -1 || txt.indexOf("relationship") !== -1 || txt.indexOf("alan") !== -1) target = 1;
-            if (target !== null && target !== activeJourney) { activeJourney = target; render(); }
-          });
-        }
-        cardEl.addEventListener("click", function(e){
-          if (e.target.closest("a")) return; // let links work
-          move(1);
-        });
-        prevBtn.addEventListener("click", function(e){ e.stopPropagation(); move(-1); });
-        nextBtn.addEventListener("click", function(e){ e.stopPropagation(); move(1); });
-
-        render();
-      })();
-      </script>
 
       <!-- ── Main Content ── -->
       <main class="main-content">
@@ -5204,7 +4873,7 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
                   <span class="chip-icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" style="vertical-align:middle;"><path d="M20 21v-2a4 4 0 00-4-4H8a4 4 0 00-4 4v2"/><circle cx="12" cy="7" r="4"/><circle cx="12" cy="7" r="1.5" fill="#f6d107" stroke="none"/></svg></span>
                   <span>Prep Next Client</span>
                 </button>
-                <a class="suggestion-chip" href="http://localhost:5000/queue" target="_blank" style="text-decoration:none;">
+                <a class="suggestion-chip" href="https://orgdf28000a.crm.dynamics.com/main.aspx?appid=c22cb86f-ff3c-f111-88b5-002248357e0e&pagetype=genux&id=e62fe4bc-354b-4113-86e8-2653b2b6b3a4" target="_blank" style="text-decoration:none;">
                   <span class="chip-icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" style="vertical-align:middle;"><path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 00-3-3.87"/><path d="M16 3.13a4 4 0 010 7.75"/><circle cx="9" cy="7" r="1.5" fill="#f6d107" stroke="none"/></svg></span>
                   <span>Customer Queue</span>
                 </a>
@@ -6117,14 +5786,6 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
                                 n.classList.remove("persona-dim");
                             }
                         });
-                        // Frank / Branch Manager: also light up the Advisor Assistant
-                        // option below the bubble (it drives his demo flow).
-                        var isBranchMgr = (badge.textContent || "").toLowerCase().indexOf("branch manager") !== -1;
-                        var advisorNav = document.querySelector('.sidebar-nav-item[data-tab="chat"]');
-                        if (advisorNav && isBranchMgr) {
-                            advisorNav.classList.remove("persona-dim");
-                            advisorNav.classList.add("active");
-                        }
                     });
                 });
             })();
@@ -8058,30 +7719,6 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
             if (extractedName && extractedName !== "Could not parse" && typeof window._d365CustomerLookup === "function") {
                 window._d365CustomerLookup(extractedName);
             }
-
-            // On a confirmed identity, record it in D365 as a closed activity.
-            var idStatus = (data.status || "").toLowerCase();
-            var idConfirmed = idStatus.indexOf("valid") >= 0 || idStatus.indexOf("verified") >= 0;
-            if (idConfirmed && extractedName && extractedName !== "Could not parse") {
-                fetch("/d365/log-identity-verification", {
-                    method: "POST",
-                    headers: {"Content-Type": "application/json"},
-                    body: JSON.stringify({
-                        customer_name: extractedName,
-                        status: data.status || "Valid",
-                        fields: data.fields || {}
-                    })
-                }).then(function(r) { return r.json(); }).then(function(res) {
-                    if (res && res.d365_record) {
-                        var nd = document.getElementById("idNotes");
-                        if (nd) {
-                            nd.innerHTML += '<div style="margin-top:8px;color:#107C10;">'
-                                + '&#10003; Logged to Dynamics 365 as a closed activity '
-                                + '(Identity Verified)</div>';
-                        }
-                    }
-                }).catch(function() {});
-            }
         }
 
         // ── Check Scanner + Mode Switcher + D365 Integration ──
@@ -8203,7 +7840,7 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
                     var capturedImg = document.getElementById("capturedImage");
                     var placeholder = document.getElementById("cameraPlaceholder");
                     var camPreview = document.getElementById("cameraPreview");
-                    showDemoImage(capturedImg, "/demo-assets/jackie_check.png");
+                    capturedImg.src = "/demo-assets/jackie_check.png";
                     capturedImg.style.display = "block";
                     if (placeholder) placeholder.style.display = "none";
                     if (camPreview) camPreview.style.display = "none";
@@ -8432,25 +8069,6 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
             if (loadDemoCheckBtn) loadDemoCheckBtn.addEventListener("click", function() { analyzeCheck(DEMO_CHECK_OCR); });
             if (analyzeCheckBtn) analyzeCheckBtn.addEventListener("click", function() { analyzeCheck(null); });
 
-            // Load a bundled demo asset into an <img>, defeating stale browser caches
-            // (e.g. a 404 cached while the server was still warming up) and self-healing
-            // with a single cache-busted retry so the picture never silently blanks mid-demo.
-            function showDemoImage(imgEl, assetPath) {
-                if (!imgEl) return;
-                var bust = function(p) { return p + (p.indexOf("?") === -1 ? "?" : "&") + "cb=" + Date.now(); };
-                imgEl.onerror = function() {
-                    if (imgEl.getAttribute("data-demo-retried") !== "1") {
-                        imgEl.setAttribute("data-demo-retried", "1");
-                        imgEl.src = bust(assetPath);
-                    } else {
-                        imgEl.alt = "Demo image failed to load: " + assetPath;
-                        console.error("Demo image failed to load after retry:", assetPath);
-                    }
-                };
-                imgEl.setAttribute("data-demo-retried", "");
-                imgEl.src = bust(assetPath);
-            }
-
             // -- Demo ID dropdown menu --
             var demoIdBtn = document.getElementById("loadDemoIdBtn");
             var demoIdMenu = document.getElementById("demoIdMenu");
@@ -8478,9 +8096,9 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
                 var placeholder = document.getElementById("cameraPlaceholder");
                 var camPreview = document.getElementById("cameraPreview");
                 if (previewType === "mclovin") {
-                    showDemoImage(capturedImg, "/demo-assets/mclovin_id.png");
+                    capturedImg.src = "/demo-assets/mclovin_id.png";
                 } else if (previewType === "jackie") {
-                    showDemoImage(capturedImg, "/demo-assets/jackie_rodriguez_id.png");
+                    capturedImg.src = "/demo-assets/jackie_rodriguez_id.png";
                 }
                 capturedImg.style.display = "block";
                 if (placeholder) placeholder.style.display = "none";
@@ -10750,7 +10368,7 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
                             "<br>Customer: " + (data.customer_name || namePart) +
                             "<br>Timestamp: " + (data.timestamp || new Date().toISOString()) +
                             (isLive ? "<br><em>Task created on contact record in Dynamics 365</em>" : "") +
-                            '<br><a href="https://orga5d22543.crm.dynamics.com/main.aspx?appid=17c438c9-bc72-f111-ab0e-70a8a5aecb3f&forceUCI=1&pagetype=entityrecord&etn=contact&id=ea4c9fde-deea-ed11-a7c5-6045bd06dfde&formid=888cd853-f876-f111-ab0e-7ced8d713829" target="_blank" ' +
+                            '<br><a href="https://orgdf28000a.crm.dynamics.com/main.aspx?appid=c22cb86f-ff3c-f111-88b5-002248357e0e&forceUCI=1&pagetype=entityrecord&etn=contact&id=5cdc2c3f-ad29-f111-8342-002248357e0e" target="_blank" ' +
                             'style="display:inline-block;margin-top:8px;padding:8px 20px;background:#0078D4;color:#fff;border:none;border-radius:6px;cursor:pointer;font-weight:600;font-size:0.9em;text-decoration:none;">' +
                             '\u2601 Open in Dynamics 365</a>';
                         resultDiv.style.display = "block";
@@ -12154,12 +11772,7 @@ def serve_demo_assets(filename):
         return "Not found", 404
     with open(resolved, 'rb') as f:
         content = f.read()
-    resp = Response(content, mimetype=mimetypes[ext])
-    # Demo assets must never be served from a stale browser cache (e.g. a 404 cached
-    # while the server was still warming up). Always revalidate.
-    resp.headers['Cache-Control'] = 'no-cache, no-store, must-revalidate'
-    resp.headers['Pragma'] = 'no-cache'
-    return resp
+    return Response(content, mimetype=mimetypes[ext])
 
 
 TESSERACT_DIR = os.path.join(SCRIPT_DIR, 'tesseract')
@@ -12221,18 +11834,6 @@ def _build_theme_overrides(cfg):
         .sidebar-nav-item.active .nav-icon { color: """ + accent + """; }
         .sidebar-footer { border-top: 1px solid #e0e0e0; color: #555; }
         .sidebar-footer-label { color: #555 !important; }
-        .journey-section { border-top-color: #e0e0e0; }
-        .journey-head { color: #999; }
-        .journey-tab { background: #f0f0f0; border-color: #ddd; color: #666; }
-        .journey-tab:hover { background: #e8e8e8; color: #222; }
-        .journey-tab.active { background: rgba(""" + accent_rgb + """,0.12); border-color: rgba(""" + accent_rgb + """,0.45); color: """ + accent + """; }
-        .journey-card { background: #f7f7f7; border-color: #e6e6e6; }
-        .journey-card:hover { background: #f0f0f0; }
-        .journey-card h4 { color: #222; }
-        .journey-card p { color: #555; }
-        .journey-arrow { background: #f0f0f0; border-color: #ddd; color: #555; }
-        .journey-arrow:hover { background: #e5e5e5; }
-        .journey-counter { color: #999; }
         .main-content { background: #f5f5f5; }
         .tab-content { color: #333; }
         .auditor-header { color: #333; }
@@ -15132,10 +14733,6 @@ def d365_auth_status():
     """Check if D365 authentication is active."""
     if _D365_TOKEN_CACHE and _time.time() < (_D365_TOKEN_EXPIRY - 300):
         return jsonify({"authenticated": True, "source": "cached", "expires_in": int(_D365_TOKEN_EXPIRY - _time.time())})
-    # Attempt a silent (cache-only) acquisition so the status reflects a working
-    # connection even if no D365 call has been made yet this session.
-    if _d365_get_token():
-        return jsonify({"authenticated": True, "source": "silent", "expires_in": int(_D365_TOKEN_EXPIRY - _time.time())})
     if DEMO_MODE:
         return jsonify({"authenticated": True, "source": "demo", "demo_mode": True})
     return jsonify({"authenticated": False, "message": "Run /d365/authenticate to connect"})
@@ -15147,7 +14744,7 @@ def d365_authenticate():
     try:
         import msal
         client_id = "1950a258-227b-4e31-a9cf-717495945fc2"
-        authority = f"https://login.microsoftonline.com/{_D365_TENANT}"
+        authority = "https://login.microsoftonline.com/D365DemoTSCE32685848.onmicrosoft.com"
         scope = [_D365_ORG_URL + "/.default"]
 
         cache = msal.SerializableTokenCache()
@@ -15280,7 +14877,7 @@ def d365_customer_lookup():
             if not customer["recent_activity"]:
                 customer["recent_activity"] = ["No recent activity found"]
 
-            d365_url = _D365_ORG_URL + f"/main.aspx?appid={_D365_APP_MODULE_ID}&forceUCI=1&pagetype=entityrecord&etn=contact&id={contact_id}&formid={_D365_CONTACT_FORM_ID}"
+            d365_url = _D365_ORG_URL + f"/main.aspx?appid=c22cb86f-ff3c-f111-88b5-002248357e0e&forceUCI=1&pagetype=entityrecord&etn=contact&id={contact_id}"
             print(f"[D365] Live lookup found: {customer['full_name']} (ID: {contact_id})")
             return jsonify({
                 "source": "live",
@@ -15293,7 +14890,7 @@ def d365_customer_lookup():
     # Fallback: Demo data
     # Field names aligned with Michelle's D365 schema:
     # Account Type = Retail/Commercial, Account Age = years, Source = Referral/Walk In/Website
-    _d365_org = _D365_ORG_URL
+    _d365_org = "https://orgdf28000a.crm.dynamics.com"
     name_lower = name.lower()
     if "rodriguez" in name_lower or "jackie" in name_lower:
         return jsonify({
@@ -15317,7 +14914,7 @@ def d365_customer_lookup():
                     "03/10/2026 - Referred by existing member (ID: C-20198)"
                 ]
             },
-            "d365_url": _D365_ORG_URL + f"/main.aspx?appid={_D365_APP_MODULE_ID}&forceUCI=1&pagetype=entityrecord&etn=contact&id={_D365_DEMO_CONTACT_ID}&formid={_D365_CONTACT_FORM_ID}"
+            "d365_url": _D365_ORG_URL + "/main.aspx?appid=c22cb86f-ff3c-f111-88b5-002248357e0e&forceUCI=1&pagetype=entityrecord&etn=contact&id=5cdc2c3f-ad29-f111-8342-002248357e0e"
         })
 
     # Generic fallback for unknown names
@@ -15437,94 +15034,6 @@ def d365_log_transaction():
         "activity_id": "ACT-2026-" + str(hash(_now))[-6:],
         "timestamp": _now,
         "d365_record": "Contact: " + data.get("customer_name", "Unknown") + " | Activity logged"
-    })
-
-
-@app.route('/d365/log-identity-verification', methods=['POST'])
-def d365_log_identity_verification():
-    """After a customer's identity is confirmed on-device, record it in D365 as a
-    COMPLETED (closed) activity on the contact.
-
-    Called by the ID-scan flow once verification succeeds. Creates a task and
-    immediately closes it (statecode=Completed) so it appears in the contact's
-    Closed Activities.
-    """
-    data = request.json or {}
-    customer_name = (data.get("customer_name") or "").strip()
-    if not customer_name:
-        return jsonify({"error": "customer_name is required"}), 400
-
-    fields = data.get("fields") or {}
-    id_number = fields.get("id_number") or data.get("id_number") or ""
-    id_digits = "".join(ch for ch in str(id_number) if ch.isalnum())
-    id_masked = ("****" + id_digits[-4:]) if len(id_digits) >= 4 else (id_digits or "N/A")
-
-    _now = _time.strftime("%Y-%m-%dT%H:%M:%S")
-    subject = f"Identity Verified - On-device ID scan ({customer_name})"
-    description = (
-        f"IDENTITY VERIFICATION\n"
-        f"{'='*40}\n"
-        f"Customer: {customer_name}\n"
-        f"Document: {fields.get('state', 'State ID')}"
-        f" - Class {fields.get('class', 'N/A')}\n"
-        f"ID Number: {id_masked}\n"
-        f"Expiration: {fields.get('expiration', 'N/A')}\n"
-        f"Result: {data.get('status', 'Valid')}\n"
-        f"{'='*40}\n\n"
-        f"Verified on-device with local AI (Phi-4 Mini on NPU).\n"
-        f"No PII left the device -- zero data egress."
-    )
-
-    try:
-        safe_name = customer_name.replace("'", "''")
-        contact_result = _d365_api_get(
-            "/contacts",
-            params={
-                "$filter": f"contains(fullname,'{safe_name}')",
-                "$select": "contactid",
-                "$top": "1",
-            },
-        )
-        if contact_result and contact_result.get("value"):
-            contact_id = contact_result["value"][0]["contactid"]
-            task_payload = {
-                "subject": subject,
-                "description": description,
-                "regardingobjectid_contact@odata.bind": f"/contacts({contact_id})",
-                "scheduledend": _now,
-                "actualend": _now,
-                "prioritycode": 2,
-            }
-            task_result = _d365_api_post("/tasks", task_payload)
-            if task_result:
-                activity_id = task_result.get("activityid")
-                closed = False
-                if activity_id:
-                    closed = _d365_api_patch(
-                        f"/tasks({activity_id})",
-                        {"statecode": 1, "statuscode": 5},
-                    )
-                print(f"[D365] Identity verification logged (closed={closed}): {activity_id}")
-                return jsonify({
-                    "source": "live",
-                    "status": "Completed",
-                    "customer_name": customer_name,
-                    "activity_id": activity_id,
-                    "closed": closed,
-                    "timestamp": _now,
-                    "d365_record": f"Closed activity created on Contact: {customer_name}",
-                })
-    except Exception as e:
-        print(f"[D365] Live identity-verification log failed, using demo: {e}")
-
-    return jsonify({
-        "source": "demo",
-        "status": "Completed",
-        "customer_name": customer_name,
-        "activity_id": "ACT-ID-2026-" + str(hash(_now))[-6:],
-        "closed": True,
-        "timestamp": _now,
-        "d365_record": f"Closed activity logged on Contact: {customer_name}",
     })
 
 
@@ -17977,500 +17486,6 @@ def api_product_recommendations():
     return jsonify({"error": "Customer not found"}), 404
 
 
-# --- Kiosk Check-In (writes to Dataverse crcab_queue in the new tenant) ---
-
-KIOSK_BRANCH_NAME = os.environ.get("KIOSK_BRANCH_NAME", "Park Ave Financial Center")
-
-_KIOSK_PAGE = r"""<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Flagstar Check-In Kiosk</title>
-<style>
-  :root { --flag-yellow: #FFC20E; --flag-dark: #2b2b2b; }
-  * { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; }
-  body {
-    font-family: "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-    background: #f3f2f1; color: var(--flag-dark);
-    display: flex; align-items: center; justify-content: center; min-height: 100vh;
-  }
-  .card {
-    background: #fff; width: 560px; max-width: 92vw; border-radius: 10px;
-    box-shadow: 0 8px 40px rgba(0,0,0,.12); padding: 48px 56px 56px; text-align: center;
-  }
-  .logo { height: 46px; margin-bottom: 28px; }
-  h1 { color: var(--flag-yellow); font-size: 34px; letter-spacing: 1px; margin: 0 0 18px;
-       text-shadow: 0 1px 0 rgba(0,0,0,.06); }
-  h2 { font-size: 20px; font-weight: 600; margin: 0 0 26px; }
-  p.sub { font-size: 15px; color: #555; margin: 0 0 26px; }
-  label { display: block; text-align: left; font-size: 13px; color: #444; margin: 16px 0 6px; }
-  input, select {
-    width: 100%; padding: 12px 14px; font-size: 16px; border: 1px solid #c8c6c4;
-    border-radius: 4px; outline: none;
-  }
-  input:focus, select:focus { border-color: var(--flag-yellow); box-shadow: 0 0 0 2px rgba(255,194,14,.35); }
-  button {
-    margin-top: 30px; width: 100%; padding: 14px; font-size: 17px; font-weight: 600;
-    background: var(--flag-yellow); border: none; border-radius: 4px; cursor: pointer;
-    color: var(--flag-dark); transition: filter .15s;
-  }
-  button:hover { filter: brightness(.96); }
-  button:disabled { opacity: .6; cursor: default; }
-  .success { display: none; }
-  .success .check { font-size: 54px; color: #107C10; margin-bottom: 10px; }
-  .err { color: #a80000; font-size: 14px; margin-top: 14px; min-height: 18px; }
-  .foot { margin-top: 22px; font-size: 12px; color: #888; }
-</style>
-</head>
-<body>
-  <div class="card">
-    <img class="logo" src="/logos/flagstar-logo-official.png" alt="Flagstar" />
-    <div id="form-view">
-      <h1>WELCOME!</h1>
-      <h2>Welcome to Flagstar's __BRANCH__</h2>
-      <p class="sub">Please enter your name and phone number to get started.</p>
-      <label for="name">Name</label>
-      <input id="name" autocomplete="off" placeholder="" value="Jackie Rodriguez" />
-      <label for="phone">Phone Number</label>
-      <input id="phone" autocomplete="off" inputmode="tel" placeholder="" value="212-888-0000" />
-      <label for="reason">Reason for Visit</label>
-      <select id="reason">
-        <option>New account opening</option>
-        <option>529 college savings discussion</option>
-        <option selected>Check deposit assistance</option>
-        <option>Mortgage / loan inquiry</option>
-        <option>General banking question</option>
-      </select>
-      <button id="go">Continue</button>
-      <div class="err" id="err"></div>
-    </div>
-    <div class="success" id="success-view">
-      <div class="check">&#10003;</div>
-      <h2 id="welcome-name">You're checked in!</h2>
-      <p class="sub" id="pos-msg">A banker will be with you shortly.</p>
-      <button id="again">Check in another guest</button>
-    </div>
-    <div class="foot">Flagstar Branch of the Future &middot; On-device check-in</div>
-  </div>
-<script>
-  const $ = id => document.getElementById(id);
-  function showForm() {
-    $('form-view').style.display = 'block';
-    $('success-view').style.display = 'none';
-    $('name').value = 'Jackie Rodriguez'; $('phone').value = '212-888-0000'; $('reason').selectedIndex = 2;
-    $('err').textContent = ''; $('go').disabled = false; $('name').focus();
-  }
-  $('go').onclick = async () => {
-    const name = $('name').value.trim();
-    const phone = $('phone').value.trim();
-    const reason = $('reason').value;
-    if (!name) { $('err').textContent = 'Please enter your name.'; return; }
-    $('go').disabled = true; $('err').textContent = '';
-    try {
-      const r = await fetch('/kiosk/checkin', {
-        method: 'POST', headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({ name, phone, reason })
-      });
-      const d = await r.json();
-      if (!r.ok) { throw new Error(d.error || 'Check-in failed'); }
-      $('welcome-name').textContent = "You're checked in, " + name.split(' ')[0] + '!';
-      let msg = 'A banker will be with you shortly.';
-      if (d.queue_position) { msg = 'You are number ' + d.queue_position + ' in the queue. ' + msg; }
-      $('pos-msg').textContent = msg;
-      $('form-view').style.display = 'none';
-      $('success-view').style.display = 'block';
-    } catch (e) {
-      $('err').textContent = e.message; $('go').disabled = false;
-    }
-  };
-  $('again').onclick = showForm;
-  $('name').focus();
-  $('phone').addEventListener('keydown', e => { if (e.key === 'Enter') $('go').click(); });
-</script>
-</body>
-</html>"""
-
-
-@app.route('/kiosk', methods=['GET'])
-def kiosk_page():
-    """Branch lobby self-service check-in kiosk (Flagstar-branded)."""
-    return render_template_string(_KIOSK_PAGE.replace("__BRANCH__", KIOSK_BRANCH_NAME))
-
-
-@app.route('/kiosk/checkin', methods=['POST'])
-def kiosk_checkin():
-    """Create a live check-in record in Dataverse crcab_queue (new tenant).
-
-    This is the front-end that the model-driven kiosk canvas page used to provide;
-    the advisor side reads it via the MCP d365_check_in_queue tool.
-    """
-    data = request.json or {}
-    name = (data.get("name") or "").strip()
-    if not name:
-        return jsonify({"error": "Name is required"}), 400
-    phone = (data.get("phone") or "").strip()
-    reason = (data.get("reason") or "General banking question").strip()
-
-    # Determine next queue position from current live queue
-    next_pos = 1
-    existing = _d365_api_get("/crcab_queues", params={"$select": "crcab_queueposition", "$top": "200"})
-    if existing and existing.get("value"):
-        positions = [r.get("crcab_queueposition") or 0 for r in existing["value"]]
-        next_pos = (max(positions) if positions else 0) + 1
-
-    from datetime import datetime as _now_dt, timezone as _tz
-    payload = {
-        "crcab_customername": name,
-        "crcab_phonenumber": phone,
-        "crcab_reasonforvisit": reason,
-        "crcab_queueposition": next_pos,
-        "crcab_entrytime": _now_dt.now(_tz.utc).isoformat(),
-        "crcab_estimatedwaittimemin": max(5, next_pos * 6),
-    }
-    created = _d365_api_post("/crcab_queues", payload)
-    if not created:
-        return jsonify({"error": "Could not reach Dynamics 365. Check-in was not saved."}), 502
-
-    print(f"[KIOSK] Check-in: {name} ({reason}) -> queue position {next_pos}")
-    return jsonify({
-        "status": "checked_in",
-        "name": name,
-        "queue_position": next_pos,
-        "reason": reason,
-        "source": "live",
-    })
-
-
-# --- Branch Manager: Customer Waiting Queue ---
-
-# Customer relationship tier for the queue display. Keyed by lower-cased name
-# substrings; falls back to "Silver" for unknown guests.
-_QUEUE_TIER_MAP = {
-    "jackie rodriguez": "Gold",
-    "sarah johnson": "Silver",
-    "michael chen": "Bronze",
-    "emily davis": "Gold",
-    "marcus lee": "Silver",
-}
-_TIER_ICON = {"Gold": "\U0001F947", "Silver": "\U0001F948", "Bronze": "\U0001F949"}
-
-
-def _queue_tier_for(name):
-    n = (name or "").strip().lower()
-    for key, tier in _QUEUE_TIER_MAP.items():
-        if key in n:
-            return tier
-    return "Silver"
-
-
-def _queue_format_time(iso_str):
-    """Format a stored UTC entry time as a local h:mm AM/PM string."""
-    if not iso_str:
-        return ""
-    try:
-        from datetime import datetime as _dt, timezone as _tz
-        s = iso_str.replace("Z", "+00:00")
-        dt = _dt.fromisoformat(s)
-        if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=_tz.utc)
-        local = dt.astimezone()
-        return local.strftime("%I:%M %p").lstrip("0")
-    except Exception:
-        return (iso_str or "")[11:16]
-
-
-# Canonical demo customers that should always be waiting in the queue when the
-# Branch Manager opens the view fresh. Times are fixed local check-in times so
-# the queue always looks the same for the demo.
-_QUEUE_SEED_CUSTOMERS = [
-    {"name": "Jackie Rodriguez", "phone": "212-888-0000", "time": "10:55",
-     "reason": "Deposit/Withdraw", "position": 1},
-    {"name": "Sarah Johnson", "phone": "212-555-0142", "time": "10:59",
-     "reason": "Open/Close Account - Existing Customer", "position": 2},
-    {"name": "Michael Chen", "phone": "212-555-0173", "time": "11:04",
-     "reason": "Account Assistance", "position": 3},
-    {"name": "Emily Davis", "phone": "212-555-0198", "time": "11:09",
-     "reason": "Loan/Credit Card", "position": 4},
-]
-
-# Seed once per process so Clear / Reschedule / No Show removals stick during a
-# demo session, while a fresh server start always re-populates the queue.
-_QUEUE_SEEDED = False
-_QUEUE_SEED_LOCK = threading.Lock()
-
-
-def _queue_ensure_seeded():
-    """Reset crcab_queue to exactly the canonical demo customers (once per process).
-
-    Clears any stale rows and recreates the four demo customers so the Branch
-    Manager queue always matches the demo script on a fresh server start.
-    Clear / Reschedule / No Show removals during the session are preserved
-    because seeding only runs once per process. Thread-safe: concurrent
-    /queue/data requests (8s auto-refresh) cannot double-seed.
-    """
-    global _QUEUE_SEEDED
-    if _QUEUE_SEEDED:
-        return
-    with _QUEUE_SEED_LOCK:
-        if _QUEUE_SEEDED:
-            return
-        # Claim the seed up front so concurrent requests skip while we work.
-        _QUEUE_SEEDED = True
-        try:
-            existing = _d365_api_get("/crcab_queues",
-                                     params={"$select": "crcab_queueid", "$top": "200"})
-            for row in ((existing or {}).get("value") or []):
-                qid = row.get("crcab_queueid")
-                if qid:
-                    _d365_api_delete(f"/crcab_queues({qid})")
-            from datetime import datetime as _seed_dt, timezone as _seed_tz
-            for cust in _QUEUE_SEED_CUSTOMERS:
-                hh, mm = cust["time"].split(":")
-                local_dt = _seed_dt.now().astimezone().replace(
-                    hour=int(hh), minute=int(mm), second=0, microsecond=0)
-                entry_utc = local_dt.astimezone(_seed_tz.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-                _d365_api_post("/crcab_queues", {
-                    "crcab_customername": cust["name"],
-                    "crcab_phonenumber": cust["phone"],
-                    "crcab_reasonforvisit": cust["reason"],
-                    "crcab_queueposition": cust["position"],
-                    "crcab_entrytime": entry_utc,
-                    "crcab_estimatedwaittimemin": max(5, cust["position"] * 6),
-                })
-                print(f"[QUEUE] seeded {cust['name']} @ {cust['time']}")
-        except Exception as exc:
-            _QUEUE_SEEDED = False  # allow a retry on the next load if seeding failed
-            print(f"[QUEUE] seed error: {exc}")
-
-
-_QUEUE_PAGE = r"""<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Flagstar - Customer Waiting Queue</title>
-<style>
-  :root { --flag-yellow: #FFC20E; --flag-dark: #2b2b2b; }
-  * { box-sizing: border-box; }
-  html, body { margin: 0; }
-  body {
-    font-family: "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-    background: #f3f2f1; color: var(--flag-dark); padding: 40px 16px;
-  }
-  .card {
-    background: #fff; max-width: 1240px; margin: 0 auto; border-radius: 10px;
-    box-shadow: 0 8px 40px rgba(0,0,0,.10); padding: 40px 48px 48px;
-  }
-  .logo { height: 52px; display: block; margin: 0 auto 8px; }
-  h1 { color: var(--flag-yellow); text-align: center; font-size: 30px; margin: 12px 0 6px; }
-  .branch { text-align: center; font-size: 17px; font-weight: 600; margin: 0 0 24px; }
-  .toolbar { text-align: center; margin: 0 0 22px; }
-  .d365-btn {
-    display: inline-block; background: #0b5cab; color: #fff; text-decoration: none;
-    padding: 10px 18px; border-radius: 4px; font-size: 14px; font-weight: 600;
-  }
-  .d365-btn:hover { filter: brightness(1.08); }
-  table { width: 100%; border-collapse: collapse; }
-  th {
-    background: var(--flag-yellow); color: var(--flag-dark); font-size: 14px;
-    padding: 14px 12px; text-align: left; border: 1px solid #e6b800;
-  }
-  th.center, td.center { text-align: center; }
-  td { padding: 14px 12px; font-size: 14px; border: 1px solid #e1dfdd; vertical-align: middle; }
-  td.name a { color: #0b5cab; text-decoration: underline; cursor: pointer; }
-  .tier { white-space: nowrap; }
-  td.actions {
-    padding: 10px 8px;
-  }
-  .action-group {
-    display: flex; flex-wrap: nowrap; gap: 6px; justify-content: center; align-items: center;
-  }
-  .act {
-    flex: 0 0 auto; min-width: 0; margin: 0;
-    padding: clamp(4px, 0.7vw, 8px) clamp(6px, 1vw, 14px);
-    font-size: clamp(11px, 1.05vw, 13px); font-weight: 600;
-    background: var(--flag-yellow); border: none; border-radius: 4px; cursor: pointer;
-    color: var(--flag-dark); white-space: nowrap; text-align: center;
-  }
-  .act:hover { filter: brightness(.96); }
-  .act:disabled { opacity: .5; cursor: default; }
-  .empty { text-align: center; color: #888; padding: 30px; font-size: 15px; }
-  .toast {
-    position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%);
-    background: #323130; color: #fff; padding: 12px 22px; border-radius: 4px;
-    font-size: 14px; opacity: 0; transition: opacity .25s; pointer-events: none;
-  }
-  .toast.show { opacity: 1; }
-</style>
-</head>
-<body>
-  <div class="card">
-    <img class="logo" src="/logos/flagstar-logo-official.png" alt="Flagstar" />
-    <h1>Customer Waiting Queue</h1>
-    <div class="branch">Flagstar Bank - __BRANCH__</div>
-    <table>
-      <thead>
-        <tr>
-          <th>Customer Name</th>
-          <th class="center">Customer Tier</th>
-          <th class="center">Check in Time</th>
-          <th>Reason for Visit</th>
-          <th class="center">Action</th>
-        </tr>
-      </thead>
-      <tbody id="rows">
-        <tr><td class="empty" colspan="5">Loading queue&hellip;</td></tr>
-      </tbody>
-    </table>
-  </div>
-  <div class="toast" id="toast"></div>
-<script>
-  const rowsEl = document.getElementById('rows');
-  const toastEl = document.getElementById('toast');
-  function toast(msg) {
-    toastEl.textContent = msg; toastEl.classList.add('show');
-    setTimeout(() => toastEl.classList.remove('show'), 2200);
-  }
-  function esc(s) {
-    return (s == null ? '' : String(s)).replace(/[&<>"']/g, c =>
-      ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-  }
-  async function load() {
-    try {
-      const r = await fetch('/queue/data');
-      const d = await r.json();
-      const items = d.queue || [];
-      if (!items.length) {
-        rowsEl.innerHTML = '<tr><td class="empty" colspan="5">No customers are currently waiting.</td></tr>';
-        return;
-      }
-      rowsEl.innerHTML = items.map(c => {
-        const nameCell = c.d365_url
-          ? '<a href="' + esc(c.d365_url) + '" target="_blank" rel="noopener">' + esc(c.name) + '</a>'
-          : esc(c.name);
-        return '<tr>'
-          + '<td class="name">' + nameCell + '</td>'
-          + '<td class="center tier">' + (c.tier_icon || '') + ' ' + esc(c.tier) + '</td>'
-          + '<td class="center">' + esc(c.checkin_time) + '</td>'
-          + '<td>' + esc(c.reason) + '</td>'
-          + '<td class="actions">'
-          + '<div class="action-group">'
-          + '<button class="act" data-id="' + esc(c.id) + '" data-action="Clear">Clear</button>'
-          + '<button class="act" data-id="' + esc(c.id) + '" data-action="Reschedule">Reschedule</button>'
-          + '<button class="act" data-id="' + esc(c.id) + '" data-action="No Show">No Show</button>'
-          + '</div>'
-          + '</td></tr>';
-      }).join('');
-    } catch (e) {
-      rowsEl.innerHTML = '<tr><td class="empty" colspan="5">Could not load the queue.</td></tr>';
-    }
-  }
-  rowsEl.addEventListener('click', async (ev) => {
-    const btn = ev.target.closest('button.act');
-    if (!btn) return;
-    const id = btn.dataset.id, action = btn.dataset.action;
-    document.querySelectorAll('button.act').forEach(b => b.disabled = true);
-    try {
-      const r = await fetch('/queue/action', {
-        method: 'POST', headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({ id, action })
-      });
-      const d = await r.json();
-      if (!r.ok) throw new Error(d.error || 'Action failed');
-      toast(action + ' \u2013 ' + (d.name || 'customer') + ' removed from queue');
-    } catch (e) {
-      toast(e.message);
-    }
-    await load();
-  });
-  load();
-  setInterval(load, 8000);
-</script>
-</body>
-</html>"""
-
-
-@app.route('/queue', methods=['GET'])
-def branch_queue_page():
-    """Branch Manager view of the live customer waiting queue (Flagstar-branded)."""
-    html = _QUEUE_PAGE.replace("__BRANCH__", KIOSK_BRANCH_NAME)
-    return render_template_string(html)
-
-
-def _queue_resolve_contact_url(name):
-    """Best-effort: resolve a live D365 contact record deep link by full name."""
-    try:
-        n = (name or "").strip()
-        if not n:
-            return None
-        safe = n.replace("'", "''")
-        res = _d365_api_get("/contacts", params={
-            "$select": "contactid,fullname",
-            "$filter": f"fullname eq '{safe}'",
-            "$top": "1",
-        })
-        if res and res.get("value"):
-            cid = res["value"][0].get("contactid")
-            if cid:
-                return (_D365_ORG_URL + f"/main.aspx?appid={_D365_APP_MODULE_ID}"
-                        f"&forceUCI=1&pagetype=entityrecord&etn=contact"
-                        f"&id={cid}&formid={_D365_CONTACT_FORM_ID}")
-    except Exception:
-        pass
-    return None
-
-
-@app.route('/queue/data', methods=['GET'])
-def branch_queue_data():
-    """Return the live crcab_queue ordered by position, formatted for the UI."""
-    _queue_ensure_seeded()
-    result = _d365_api_get("/crcab_queues", params={
-        "$select": ("crcab_queueid,crcab_customername,crcab_phonenumber,"
-                    "crcab_entrytime,crcab_reasonforvisit,crcab_queueposition"),
-        "$orderby": "crcab_entrytime asc",
-        "$top": "50",
-    })
-    queue = []
-    for row in ((result or {}).get("value") or []):
-        name = row.get("crcab_customername") or "Guest"
-        tier = _queue_tier_for(name)
-        queue.append({
-            "id": row.get("crcab_queueid"),
-            "name": name,
-            "tier": tier,
-            "tier_icon": _TIER_ICON.get(tier, ""),
-            "checkin_time": _queue_format_time(row.get("crcab_entrytime")),
-            "reason": row.get("crcab_reasonforvisit") or "General banking question",
-            "position": row.get("crcab_queueposition") or 0,
-            "d365_url": _queue_resolve_contact_url(name),
-        })
-    return jsonify({"queue": queue, "count": len(queue)})
-
-
-@app.route('/queue/action', methods=['POST'])
-def branch_queue_action():
-    """Resolve a queue entry (Clear / Reschedule / No Show) by removing the live row."""
-    data = request.json or {}
-    qid = (data.get("id") or "").strip()
-    action = (data.get("action") or "Clear").strip()
-    if not qid:
-        return jsonify({"error": "Queue id is required"}), 400
-
-    name = None
-    lookup = _d365_api_get(f"/crcab_queues({qid})", params={"$select": "crcab_customername"})
-    if lookup:
-        name = lookup.get("crcab_customername")
-
-    ok = _d365_api_delete(f"/crcab_queues({qid})")
-    if not ok:
-        return jsonify({"error": "Could not update Dynamics 365."}), 502
-
-    print(f"[QUEUE] {action}: {name or qid} removed from queue")
-    return jsonify({"status": "ok", "action": action, "name": name})
-
-
 # --- Branch Concierge Routes ---
 
 @app.route('/arrivals', methods=['GET'])
@@ -20280,8 +19295,7 @@ if __name__ == '__main__':
     print("="*50)
     print(f"Model: {DEFAULT_MODEL}")
     if FOUNDRY_AVAILABLE:
-        _endpoint = manager.endpoint if manager is not None else getattr(client, "base_url", "direct endpoint")
-        print(f"Runtime: Foundry Local ({_endpoint})")
+        print(f"Runtime: Foundry Local ({manager.endpoint})")
     else:
         print("Runtime: Foundry Local (fallback to localhost:5272)")
     if DEMO_MODE:

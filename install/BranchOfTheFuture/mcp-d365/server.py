@@ -30,12 +30,12 @@ except ImportError:
 # ---------------------------------------------------------------------------
 D365_ORG_URL = os.environ.get(
     "D365_ORG_URL",
-    "https://orga5d22543.crm.dynamics.com"
+    "https://orgdf28000a.crm.dynamics.com"
 )
 D365_API_URL = D365_ORG_URL + "/api/data/v9.2"
 D365_TENANT = os.environ.get(
     "D365_TENANT",
-    "06fd087a-4afa-4dde-95db-144229abc79d"
+    "D365DemoTSCE32685848.onmicrosoft.com"
 )
 # Public client ID for device code flow (Azure PowerShell)
 D365_CLIENT_ID = "1950a258-227b-4e31-a9cf-717495945fc2"
@@ -222,10 +222,10 @@ def d365_check_in_queue() -> str:
     Use this when the branch manager asks who is waiting or what the queue looks like.
     """
     result = _api_get(
-        "/crcab_queues",
+        "/ikl_checkinentities",
         params={
-            "$select": "crcab_customername,crcab_entrytime,crcab_reasonforvisit,crcab_queueposition,crcab_estimatedwaittimemin",
-            "$orderby": "crcab_queueposition asc",
+            "$select": "ikl_name,ikl_checkintime,ikl_reason,ikl_status_new,ikl_meetingduration",
+            "$orderby": "ikl_checkintime desc",
             "$top": "10",
         },
     )
@@ -255,7 +255,7 @@ def d365_check_in_queue() -> str:
 
     queue = []
     for record in result["value"]:
-        checkin_time = record.get("crcab_entrytime", "")
+        checkin_time = record.get("ikl_checkintime", "")
         if checkin_time:
             try:
                 from datetime import datetime
@@ -264,13 +264,12 @@ def d365_check_in_queue() -> str:
             except Exception:
                 pass
 
-        wait = record.get("crcab_estimatedwaittimemin")
         queue.append({
-            "name": record.get("crcab_customername", "Unknown"),
+            "name": record.get("ikl_name", "Unknown"),
             "check_in_time": checkin_time,
-            "reason": record.get("crcab_reasonforvisit", "Not specified"),
-            "status": "Waiting",
-            "estimated_duration": f"{wait} min" if wait is not None else "N/A",
+            "reason": record.get("ikl_reason", "Not specified"),
+            "status": record.get("ikl_status_new", "Waiting"),
+            "estimated_duration": record.get("ikl_meetingduration", "N/A"),
         })
 
     return json.dumps({

@@ -4991,7 +4991,7 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
             <div class="model-selector" style="margin:0;">
               <label for="modelSelect">Model:</label>
               <select id="modelSelect">
-                <option value="{{MODEL_ALIAS}}">{{MODEL_LABEL}} (NPU)</option>
+                <option value="{{MODEL_ALIAS}}">{{MODEL_LABEL}}</option>
               </select>
             </div>
           </div>

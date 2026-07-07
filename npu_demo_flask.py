@@ -4718,11 +4718,18 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
         .live-summary-card p { margin: 4px 0; font-size: 0.85em; color: rgba(255,255,255,0.7); }
 
         /* ── Field Inspection ── */
-        .inspection-workspace { display: grid; grid-template-columns: 300px 1fr 340px; grid-template-rows: 1fr auto; gap: 16px; height: calc(100vh - 80px); padding: 16px; }
-        .inspection-form-panel { background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.1); border-radius: 12px; padding: 20px; overflow-y: auto; }
-        .inspection-photo-panel { background: rgba(0,0,0,0.2); border: 1px solid rgba(255,255,255,0.1); border-radius: 12px; padding: 20px; overflow-y: auto; display: flex; flex-direction: column; }
-        .inspection-report-panel { background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.1); border-radius: 12px; padding: 20px; overflow-y: auto; }
-        .inspection-bottom-bar { grid-column: 1 / -1; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.08); border-radius: 10px; padding: 10px 20px; display: flex; align-items: center; justify-content: space-between; font-size: 0.85em; }
+        .inspection-workspace { display: flex; flex-direction: column; gap: 12px; height: calc(100vh - 80px); overflow-y: auto; padding: 16px; }
+        .inspection-form-panel { background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.1); border-radius: 12px; padding: 20px; flex: 0 0 auto; }
+        .inspection-photo-panel { background: rgba(0,0,0,0.2); border: 1px solid rgba(255,255,255,0.1); border-radius: 12px; padding: 20px; flex: 0 0 auto; display: flex; flex-direction: column; }
+        .inspection-report-panel { background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.1); border-radius: 12px; padding: 20px; flex: 0 0 auto; }
+        .inspection-bottom-bar { background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.08); border-radius: 10px; padding: 10px 20px; display: flex; align-items: center; justify-content: space-between; font-size: 0.85em; flex: 0 0 auto; }
+        /* Collapsible section rows (Meeting Notes) */
+        .insp-section-header { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 10px; background: none; border: none; cursor: pointer; padding: 0; margin: 0 0 16px 0; color: rgba(255,255,255,0.7); text-transform: uppercase; letter-spacing: 1px; font-size: 1em; font-weight: 600; font-family: inherit; }
+        .insp-section-header:hover { color: rgba(255,255,255,0.95); }
+        .insp-section-chevron { transition: transform 0.2s ease; font-size: 0.8em; opacity: 0.7; }
+        .insp-section.collapsed .insp-section-chevron { transform: rotate(-90deg); }
+        .insp-section.collapsed > :not(.insp-section-header) { display: none !important; }
+        .insp-section.collapsed .insp-section-header { margin-bottom: 0; }
 
         .inspection-form-panel h3 { margin: 0 0 16px 0; font-size: 1em; color: rgba(255,255,255,0.7); text-transform: uppercase; letter-spacing: 1px; }
         .insp-field { margin-bottom: 14px; }
@@ -5518,8 +5525,11 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
             <div class="inspection-workspace">
 
                 <!-- Left Panel: Structured Form -->
-                <div class="inspection-form-panel">
-                    <h3>&#128221; Meeting Details</h3>
+                <div class="inspection-form-panel insp-section" id="inspSectionForm">
+                    <button type="button" class="insp-section-header" data-insp-section="inspSectionForm">
+                        <span>&#128221; Meeting Details</span>
+                        <span class="insp-section-chevron">&#9662;</span>
+                    </button>
 
                     <div class="insp-field">
                         <label for="inspInspector">Client</label>
@@ -5562,8 +5572,11 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
                 </div>
 
                 <!-- Center Panel: Photo Grid -->
-                <div class="inspection-photo-panel">
-                    <h3 style="margin:0 0 12px 0; font-size:1em; color:rgba(255,255,255,0.7); text-transform:uppercase; letter-spacing:1px;">&#128247; Photo Evidence</h3>
+                <div class="inspection-photo-panel insp-section" id="inspSectionPhoto">
+                    <button type="button" class="insp-section-header" data-insp-section="inspSectionPhoto">
+                        <span>&#128247; Photo Evidence</span>
+                        <span class="insp-section-chevron">&#9662;</span>
+                    </button>
 
                     <video id="inspCameraPreview" class="camera-live-preview" autoplay playsinline></video>
                     <canvas id="inspCaptureCanvas" style="display:none;"></canvas>
@@ -5646,7 +5659,11 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
                 </div>
 
                 <!-- Right Panel: Findings + Report -->
-                <div class="inspection-report-panel">
+                <div class="inspection-report-panel insp-section" id="inspSectionReport">
+                    <button type="button" class="insp-section-header" data-insp-section="inspSectionReport">
+                        <span>&#128270; Findings &amp; Report</span>
+                        <span class="insp-section-chevron">&#9662;</span>
+                    </button>
                     <div class="findings-log">
                         <h3>&#128270; Findings</h3>
                         <div id="inspFindings">
@@ -5837,6 +5854,16 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
             // Reset session stats and arrivals on page load (hard refresh resets everything)
             fetch("/session-stats/reset", { method: "POST" }).catch(function() {});
             fetch("/arrivals/reset", { method: "POST" }).catch(function() {});
+
+            // Meeting Notes: collapsible section rows (accordion) for more room to work
+            document.addEventListener("click", function(e) {
+                var header = e.target.closest ? e.target.closest(".insp-section-header") : null;
+                if (!header) return;
+                var section = header.parentElement;
+                if (section && section.classList.contains("insp-section")) {
+                    section.classList.toggle("collapsed");
+                }
+            });
             
             // Tab switching
             function switchToTab(tabId, btnId) {
@@ -12209,6 +12236,8 @@ def _build_theme_overrides(cfg):
         .inspection-workspace { color: #333; }
         .inspection-form-panel, .inspection-photo-panel, .inspection-report-panel { background: #fff; border: 1px solid #e0e0e0; }
         .inspection-form-panel h3, .inspection-report-panel h3 { color: #333; }
+        .insp-section-header { color: #444; }
+        .insp-section-header:hover { color: #000; }
         .insp-field label { color: #555; }
         .insp-field input, .insp-field textarea, .insp-transcript-input { background: #f9f9f9; border: 1px solid #ddd; color: #333; }
         .classification-card { background: #fff; border: 1px solid #e0e0e0; color: #333; }

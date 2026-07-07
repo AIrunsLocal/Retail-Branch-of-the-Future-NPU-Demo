@@ -4841,7 +4841,7 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
             <img src="/logos/copilot-logo.avif" alt="Copilot+" onerror="this.style.display='none'">
         </div>
         <div class="warmup-title">{{APP_TITLE}}</div>
-        <div class="warmup-status" id="warmupStatus">Loading {{MODEL_LABEL}} on NPU...</div>
+        <div class="warmup-status" id="warmupStatus">Loading {{MODEL_LABEL}}...</div>
         <div class="warmup-bar-track"><div class="warmup-bar-fill" id="warmupBar"></div></div>
         <div class="warmup-time" id="warmupTime"></div>
     </div>

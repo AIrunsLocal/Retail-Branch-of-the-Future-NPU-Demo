@@ -2176,6 +2176,27 @@ def _extract_best_snippet(text, query_terms, max_len=500):
 
 AGENT_AUDIT_LOG = []
 
+# --- Cloud cost rate card (grounds the Local AI Session calculator) ---
+#
+# Cloud pricing is grounded to the Workload Placement Tokenomics Calculator's
+# "Cloud Enterprise Flagship" tier -- GPT-4o-class enterprise list pricing.
+# Source: tokenomics-calculator RATE_CARDS["tiers"]["flagship"]
+#   input_base  = $3.00 / 1M tokens
+#   output_base = $15.00 / 1M tokens
+# (stamped 2026-06-11). This replaces the earlier ad-hoc mix of $2.50/$10 x1.5
+# on the server and a $6.25/1M blended rate on the client, so every surface --
+# sidebar widget, AI Session Report, and escalation estimates -- prices cloud
+# the same grounded way.
+CLOUD_RATE_INPUT_PER_1M = 3.00
+CLOUD_RATE_OUTPUT_PER_1M = 15.00
+
+
+def _cloud_cost_usd(input_tokens, output_tokens):
+    """Grounded cloud-equivalent cost for the given token counts (flagship tier)."""
+    return (input_tokens * CLOUD_RATE_INPUT_PER_1M
+            + output_tokens * CLOUD_RATE_OUTPUT_PER_1M) / 1e6
+
+
 # --- Session stats for Local AI Savings widget ---
 #
 # Demo baseline: the Local AI Session calculator opens on a realistic running
@@ -5715,7 +5736,7 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
                             <tbody id="inspAIReportBody"></tbody>
                         </table>
                         <div id="inspAIReportSummary" style="margin-top:20px; padding:16px; background:rgba(0,204,106,0.08); border:1px solid rgba(0,204,106,0.25); border-radius:12px;"></div>
-                        <div style="margin-top:12px; font-size:0.7em; color:#bbb !important;">*Cloud cost estimate based on GPT-4o pricing ($2.50/1M input + $10/1M output tokens). Actual NPU cost: $0.00.</div>
+                        <div style="margin-top:12px; font-size:0.7em; color:#bbb !important;">*Cloud cost grounded to the Cloud Enterprise Flagship rate card ($3/1M input + $15/1M output tokens). Actual on-device cost: $0.00.</div>
                     </div>
                 </div>
 
@@ -5867,8 +5888,11 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
 
                         if (callsEl) callsEl.textContent = formatNumber(displayCalls) + " calls \u00b7 " + formatNumber(displayTokens) + " tokens";
 
-                        // Cloud cost: GPT-4o blended rate $6.25/1M tokens
-                        var cloudCost = displayTokens * 0.00625 / 1000;
+                        // Cloud cost: grounded server figure (tokenomics "Cloud
+                        // Enterprise Flagship" tier: $3/1M input, $15/1M output).
+                        var cloudCost = (typeof data.cloud_cost_saved === "number")
+                            ? data.cloud_cost_saved
+                            : displayTokens * 0.00625 / 1000;
                         var costStr = "$" + cloudCost.toFixed(2);
                         if (costEl) costEl.innerHTML = "&#128176; " + costStr + " saved vs cloud";
 
@@ -9337,8 +9361,10 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
 
                 rptBtn.addEventListener("click", function() {
                     var log = window._inspAILog || [];
-                    // GPT-4o blended rate for cloud cost comparison
-                    var cloudRate = 0.00625 / 1000; // per token
+                    // Grounded cloud rate (tokenomics "Cloud Enterprise Flagship"
+                    // blend, ~2:1 input:output). Overridden below by the exact
+                    // server-derived blended rate once session stats load.
+                    var cloudRate = 0.000007; // per token
 
                     // Fetch session-wide stats so headline total matches sidebar savings widget
                     fetch("/session-stats").then(function(r) { return r.json(); }).then(function(sessionData) {
@@ -9346,6 +9372,11 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
                         var sessionCalls = sessionData.calls || 0;
                         var sessionCost = sessionData.cloud_cost_saved || 0;
                         var sessionCO2 = sessionData.co2_avoided_g || 0;
+                        // Derive the exact per-token rate from the grounded server
+                        // total so every row and the headline reconcile to it.
+                        if (sessionTokens > 0 && sessionCost > 0) {
+                            cloudRate = sessionCost / sessionTokens;
+                        }
 
                         // Build table from client-side operation log (detailed breakdown)
                         var html = "";
@@ -15447,9 +15478,9 @@ def session_stats():
         input_tokens += unreported_calls * 600
         output_tokens += unreported_calls * 300
 
-    # Cloud cost: Azure GPT-4o pricing with 1.5x enterprise overhead
-    # Input: $2.50/1M tokens, Output: $10.00/1M tokens
-    cloud_cost = (input_tokens * 2.50 / 1e6 + output_tokens * 10.00 / 1e6) * 1.5
+    # Cloud cost: grounded to the tokenomics "Cloud Enterprise Flagship" tier
+    # ($3.00/1M input, $15.00/1M output). See CLOUD_RATE_* above.
+    cloud_cost = _cloud_cost_usd(input_tokens, output_tokens)
 
     # NPU energy: 5W sustained during inference
     npu_wh = inference_seconds * 5.0 / 3600
@@ -15467,6 +15498,8 @@ def session_stats():
         "total_tokens": input_tokens + output_tokens,
         "inference_seconds": round(inference_seconds, 1),
         "cloud_cost_saved": round(cloud_cost, 4),
+        "cloud_rate_input_per_1m": CLOUD_RATE_INPUT_PER_1M,
+        "cloud_rate_output_per_1m": CLOUD_RATE_OUTPUT_PER_1M,
         "npu_wh": round(npu_wh, 4),
         "cloud_wh": round(cloud_wh, 2),
         "co2_avoided_g": round(co2_avoided_g, 2),
@@ -15927,7 +15960,7 @@ def router_analyze():
                 redacted_tokens = len(redacted_text.split()) * 1.3
                 estimated_input_tokens = int(redacted_tokens + 200)
                 estimated_output_tokens = 400
-                estimated_cost = (estimated_input_tokens * 2.50 / 1e6 + estimated_output_tokens * 10.00 / 1e6) * 1.5
+                estimated_cost = _cloud_cost_usd(estimated_input_tokens, estimated_output_tokens)
                 _time.sleep(0.4)
                 yield json.dumps({
                     "type": "escalation_available",
@@ -16086,7 +16119,7 @@ def router_analyze():
             redacted_tokens = len(redacted_text.split()) * 1.3
             estimated_input_tokens = int(redacted_tokens + 200)
             estimated_output_tokens = 400
-            estimated_cost = (estimated_input_tokens * 2.50 / 1e6 + estimated_output_tokens * 10.00 / 1e6) * 1.5
+            estimated_cost = _cloud_cost_usd(estimated_input_tokens, estimated_output_tokens)
 
             yield json.dumps({
                 "type": "escalation_available",

@@ -5030,7 +5030,7 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
                   <span class="chip-icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" style="vertical-align:middle;"><path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 00-3-3.87"/><path d="M16 3.13a4 4 0 010 7.75"/><circle cx="9" cy="7" r="1.5" fill="#f6d107" stroke="none"/></svg></span>
                   <span>Customer Queue</span>
                 </a>
-                <a class="suggestion-chip" href="https://orgdf28000a.crm.dynamics.com/main.aspx?appid=aedf8383-df29-f111-8342-002248357e0e&pagetype=genux&id=1e8baf47-490d-4beb-ab23-8bf33df426eb&name=Jackie%20Rodriguez&phone=%28248%29%20555-0147" target="_blank" style="text-decoration:none;">
+                <a class="suggestion-chip" href="https://orgdf28000a.crm.dynamics.com/main.aspx?appid=aedf8383-df29-f111-8342-002248357e0e&pagetype=genux&id=1e8baf47-490d-4beb-ab23-8bf33df426eb" target="_blank" style="text-decoration:none;">
                   <span class="chip-icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" style="vertical-align:middle;"><path d="M16 21v-2a4 4 0 00-4-4H6a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><polyline points="17 11 19 13 23 9"/><circle cx="9" cy="7" r="1.5" fill="#f6d107" stroke="none"/></svg></span>
                   <span>Customer Check-In</span>
                 </a>

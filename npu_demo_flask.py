@@ -1116,7 +1116,7 @@ elif SILICON == "arm64":
     DEVICE_LABEL = "Copilot+ PC"
     EDITION_TAG  = "ARM64 Edition"
 else:
-    CHIP_LABEL   = "Intel Core Ultra NPU"
+    CHIP_LABEL   = "Intel Core Ultra"
     DEVICE_LABEL = "Microsoft Surface + Copilot+ PC"
     EDITION_TAG  = "Intel Edition"
 

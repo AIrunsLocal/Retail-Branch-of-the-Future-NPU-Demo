@@ -2177,13 +2177,47 @@ def _extract_best_snippet(text, query_terms, max_len=500):
 AGENT_AUDIT_LOG = []
 
 # --- Session stats for Local AI Savings widget ---
-SESSION_STATS = {
-    "calls": 0,
-    "input_tokens": 0,
-    "output_tokens": 0,
-    "inference_seconds": 0.0,
-    "calls_with_tokens": 0,
-}
+#
+# Demo baseline: the Local AI Session calculator opens on a realistic running
+# total instead of zero, so every demo starts from a "6 months in production"
+# story. The number is derived from the Branch-of-the-Future walkthrough
+# (Frank, Flagstar consumer branch manager) and extrapolated out:
+#
+#   Per customer journey (from the walkthrough slide): 6 on-device Phi-4 Mini
+#     operations -- meeting prep, ID verification, check authenticity check,
+#     529/product recommendation, D365 activity logging, and next-customer prep.
+#   Full day:  6 ops x 15 customer interactions               =    90 ops/day
+#   6 months:  90 ops/day x 130 business days (26 wks x 5)     = 11,700 ops
+#   Tokens:    ~1,200 input + ~600 output per op (prep-heavy blend)
+#   Inference: ~4.5 s per op on the NPU
+#
+# Tweak the assumption constants below to re-tune the starting numbers.
+BASELINE_OPS_PER_JOURNEY   = 6
+BASELINE_JOURNEYS_PER_DAY  = 15
+BASELINE_BUSINESS_DAYS     = 130   # ~6 months of weekdays (26 weeks x 5)
+BASELINE_INPUT_PER_OP      = 1200
+BASELINE_OUTPUT_PER_OP     = 600
+BASELINE_SECONDS_PER_OP    = 4.5
+
+BASELINE_OPS = (
+    BASELINE_OPS_PER_JOURNEY * BASELINE_JOURNEYS_PER_DAY * BASELINE_BUSINESS_DAYS
+)
+
+
+def _baseline_session_stats():
+    """Fresh copy of the 6-month baseline the calculator starts each demo on."""
+    return {
+        "calls": BASELINE_OPS,
+        "input_tokens": BASELINE_OPS * BASELINE_INPUT_PER_OP,
+        "output_tokens": BASELINE_OPS * BASELINE_OUTPUT_PER_OP,
+        "inference_seconds": BASELINE_OPS * BASELINE_SECONDS_PER_OP,
+        # Mark baseline calls as "reported" so their tokens are used exactly
+        # (no per-call estimate is layered on top of the seeded totals).
+        "calls_with_tokens": BASELINE_OPS,
+    }
+
+
+SESSION_STATS = _baseline_session_stats()
 
 
 def _track_model_call(response, elapsed_seconds):
@@ -15441,12 +15475,13 @@ def session_stats():
 
 @app.route('/session-stats/reset', methods=['POST'])
 def session_stats_reset():
-    """Reset session stats to zero. Called on page load (hard refresh)."""
-    SESSION_STATS["calls"] = 0
-    SESSION_STATS["input_tokens"] = 0
-    SESSION_STATS["output_tokens"] = 0
-    SESSION_STATS["inference_seconds"] = 0.0
-    SESSION_STATS["calls_with_tokens"] = 0
+    """Reset session stats to the 6-month demo baseline. Called on page load.
+
+    The calculator intentionally starts each demo on the extrapolated baseline
+    (see _baseline_session_stats) rather than zero, so live demo calls add on
+    top of a realistic running total.
+    """
+    SESSION_STATS.update(_baseline_session_stats())
     return jsonify({"status": "reset"})
 
 

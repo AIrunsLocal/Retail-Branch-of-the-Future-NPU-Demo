@@ -4730,6 +4730,11 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
         .insp-section.collapsed .insp-section-chevron { transform: rotate(-90deg); }
         .insp-section.collapsed > :not(.insp-section-header) { display: none !important; }
         .insp-section.collapsed .insp-section-header { margin-bottom: 0; }
+        /* Row order: Photo Evidence on top, then Meeting Details, then Findings */
+        #inspSectionPhoto { order: 1; }
+        #inspSectionForm { order: 2; }
+        #inspSectionReport { order: 3; }
+        .inspection-bottom-bar { order: 4; }
 
         .inspection-form-panel h3 { margin: 0 0 16px 0; font-size: 1em; color: rgba(255,255,255,0.7); text-transform: uppercase; letter-spacing: 1px; }
         .insp-field { margin-bottom: 14px; }
@@ -5525,7 +5530,7 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
             <div class="inspection-workspace">
 
                 <!-- Left Panel: Structured Form -->
-                <div class="inspection-form-panel insp-section" id="inspSectionForm">
+                <div class="inspection-form-panel insp-section collapsed" id="inspSectionForm">
                     <button type="button" class="insp-section-header" data-insp-section="inspSectionForm">
                         <span>&#128221; Meeting Details</span>
                         <span class="insp-section-chevron">&#9662;</span>
@@ -5554,17 +5559,15 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
 
                     <p style="margin:12px 0 6px; font-size:0.82em; color:rgba(255,255,255,0.5);">Press <kbd style="background:rgba(255,255,255,0.12); padding:1px 5px; border-radius:3px; font-size:0.95em;">Win+H</kbd> to dictate with on-device speech recognition, or type notes below.</p>
                     <textarea class="insp-transcript-input" id="inspTranscriptInput" rows="4" placeholder="Meeting notes will appear here..."></textarea>
-                    <div style="display:flex; gap:8px; margin-top:8px;">
-                        <button class="insp-mic-btn" id="inspExtractBtn" style="flex:1;">
-                            &#129504; Extract Fields with AI
+                    <div style="display:flex; gap:6px; margin-top:8px;">
+                        <button class="insp-mic-btn" id="inspExtractBtn" style="flex:1; padding:9px 8px; font-size:0.78em; white-space:nowrap;">
+                            &#129504; Extract Fields
                         </button>
-                    </div>
-                    <div style="display:flex; gap:8px; margin-top:6px;">
-                        <button class="insp-mic-btn secondary" id="inspFluidDictationBtn" style="flex:1; background: rgba(255,255,255,0.1); font-size:0.85em;">
+                        <button class="insp-mic-btn secondary" id="inspFluidDictationBtn" style="flex:1; background: rgba(255,255,255,0.1); padding:9px 8px; font-size:0.78em; white-space:nowrap;">
                             &#127908; Fluid Dictation
                         </button>
-                        <button class="insp-mic-btn secondary" id="inspScriptedBtn" style="flex:1; background: rgba(255,255,255,0.1); font-size:0.85em;">
-                            &#9654; Use Scripted Input (Demo)
+                        <button class="insp-mic-btn secondary" id="inspScriptedBtn" style="flex:1; background: rgba(255,255,255,0.1); padding:9px 8px; font-size:0.78em; white-space:nowrap;">
+                            &#9654; Scripted Input
                         </button>
                     </div>
 
@@ -5659,7 +5662,7 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
                 </div>
 
                 <!-- Right Panel: Findings + Report -->
-                <div class="inspection-report-panel insp-section" id="inspSectionReport">
+                <div class="inspection-report-panel insp-section collapsed" id="inspSectionReport">
                     <button type="button" class="insp-section-header" data-insp-section="inspSectionReport">
                         <span>&#128270; Findings &amp; Report</span>
                         <span class="insp-section-chevron">&#9662;</span>

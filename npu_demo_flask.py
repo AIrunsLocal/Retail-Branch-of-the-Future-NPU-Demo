@@ -5002,7 +5002,7 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
                 </div>
                 <div class="breakdown-area" id="breakdownArea"></div>
                 <div class="briefing-footer">
-                    <span>&#128274; All data processed locally on NPU</span>
+                    <span>&#128274; All data processed locally on device</span>
                     <span id="briefingTimer"></span>
                 </div>
             </div>
@@ -5332,7 +5332,7 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
                 <div class="step" id="step3">
                     <div class="step-icon step-pending">3</div>
                     <div class="step-text">AI Analysis</div>
-                    <div class="step-status">{{MODEL_LABEL}} on NPU (Local)</div>
+                    <div class="step-status">{{MODEL_LABEL}} running locally</div>
                 </div>
             </div>
             

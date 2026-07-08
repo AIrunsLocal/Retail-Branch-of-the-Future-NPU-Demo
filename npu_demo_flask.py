@@ -1121,11 +1121,10 @@ else:
     EDITION_TAG  = "Intel Edition"
 
 # --- Power-aware backend selection (GPU on AC / NPU on battery) ---
-# When plugged in, prefer the GPU variant for maximum throughput; when on
-# battery, prefer the NPU variant for power efficiency. A background monitor
-# hot-swaps the backend live when the power source changes. Disable with
-# BOTF_POWER_SWITCH=0.
-POWER_AWARE_BACKEND = os.environ.get("BOTF_POWER_SWITCH", "1").lower() not in ("0", "false", "no")
+# Default: NPU-first for the demo (GPU remains a fallback if the NPU variant
+# fails to load). Set BOTF_POWER_SWITCH=1 to re-enable power-aware switching,
+# which prefers GPU on AC power and hot-swaps to NPU on battery.
+POWER_AWARE_BACKEND = os.environ.get("BOTF_POWER_SWITCH", "0").lower() not in ("0", "false", "no")
 POWER_SOURCE = "unknown"     # "AC" | "battery" | "unknown"
 CURRENT_DEVICE = None        # "NPU" | "GPU" | "default"
 _LOADED_VARIANTS = {}        # label -> concrete model id, populated as variants are loaded

@@ -3388,6 +3388,8 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
         .ai-mon-fill.npu { background: linear-gradient(90deg,#00CC6A,#7bd88f); }
         .ai-mon-sub { margin-top: 3px; font-size: 0.9em; color: #8a8a8a; white-space: nowrap;
             overflow: hidden; text-overflow: ellipsis; }
+        .ai-mon-tps { font-size: 0.9em; font-weight: 600; color: var(--brand-accent);
+            font-variant-numeric: tabular-nums; margin-right: 8px; }
 
         /* Empty state */
         .chat-empty-state {
@@ -5231,7 +5233,7 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
               <div class="ai-mon-cell">
                 <div class="ai-mon-head">
                   <span class="ai-mon-name" id="aiMonGpuName">GPU</span>
-                  <span class="ai-mon-pct" id="aiMonGpuPct">--</span>
+                  <span><span class="ai-mon-tps" id="aiMonGpuTps"></span><span class="ai-mon-pct" id="aiMonGpuPct">--</span></span>
                 </div>
                 <div class="ai-mon-bar"><div class="ai-mon-fill gpu" id="aiMonGpuFill"></div></div>
                 <div class="ai-mon-sub" id="aiMonGpuSub">&nbsp;</div>
@@ -5239,7 +5241,7 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
               <div class="ai-mon-cell">
                 <div class="ai-mon-head">
                   <span class="ai-mon-name" id="aiMonNpuName">NPU</span>
-                  <span class="ai-mon-pct" id="aiMonNpuPct">--</span>
+                  <span><span class="ai-mon-tps" id="aiMonNpuTps"></span><span class="ai-mon-pct" id="aiMonNpuPct">--</span></span>
                 </div>
                 <div class="ai-mon-bar"><div class="ai-mon-fill npu" id="aiMonNpuFill"></div></div>
                 <div class="ai-mon-sub" id="aiMonNpuSub">&nbsp;</div>
@@ -7403,8 +7405,29 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
             //     the active accelerator's on-device work tangible in the moment) ---
             window._npuComputing = false;
             window._activeBackend = "NPU";
+            window._lastTokS = {};          // engine -> last measured tokens/sec
             var _npuMeterTimer = null, _npuMeterStart = 0;
+            var _tokCount = 0, _firstTokenAt = 0;
             function _deviceWatt() { return window._activeBackend === "GPU" ? 30 : 5; }
+            // Push a live tokens/sec figure onto the active engine's monitor cell.
+            function _setTps(engine, tps) {
+                var id = engine === "GPU" ? "aiMonGpuTps" : "aiMonNpuTps";
+                var elx = document.getElementById(id);
+                if (elx) elx.textContent = (tps > 0 ? tps.toFixed(0) + " tok/s" : "");
+            }
+            // Called for each streamed token so we can derive generation throughput.
+            function meterToken() {
+                if (!window._npuComputing) return;
+                if (!_firstTokenAt) _firstTokenAt = Date.now();
+                _tokCount++;
+                var gen = (Date.now() - _firstTokenAt) / 1000;
+                if (gen > 0.15 && _tokCount > 1) {
+                    var tps = _tokCount / gen;
+                    window._lastTokS[window._activeBackend] = tps;
+                    _setTps(window._activeBackend, tps);
+                }
+            }
+            window.meterToken = meterToken;
             // Paint both accelerator pills: active = pulsing "computing", other = "Ready".
             function _paintMeterActive() {
                 var isGpu = window._activeBackend === "GPU";
@@ -7418,6 +7441,7 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
             function startNpuMeter() {
                 window._npuComputing = true;
                 _npuMeterStart = Date.now();
+                _tokCount = 0; _firstTokenAt = 0;
                 _paintMeterActive();
                 var timerEl = document.getElementById("chatTimer");
                 if (_npuMeterTimer) clearInterval(_npuMeterTimer);
@@ -7445,9 +7469,17 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
                 // Repaint the pills to the truthful idle state right away (both engines
                 // show Active when plugged in) rather than waiting for the next poll.
                 if (typeof updateBackendIndicators === "function") updateBackendIndicators();
+                // Finalize generation throughput for the engine that served this turn.
+                var genS = _firstTokenAt ? (Date.now() - _firstTokenAt) / 1000 : 0;
+                var tps = (genS > 0 && _tokCount > 1) ? (_tokCount / genS) : (window._lastTokS[window._activeBackend] || 0);
+                if (tps > 0) {
+                    window._lastTokS[window._activeBackend] = tps;
+                    _setTps(window._activeBackend, tps);
+                }
+                var tpsTxt = tps > 0 ? " \u00b7 " + tps.toFixed(0) + " tok/s" : "";
                 var timerEl = document.getElementById("chatTimer");
                 if (timerEl) {
-                    timerEl.innerHTML = "\u2713 Answered on-device (" + window._activeBackend + ") in " + s.toFixed(1) + "s \u00b7 ~" +
+                    timerEl.innerHTML = "\u2713 Answered on-device (" + window._activeBackend + ") in " + s.toFixed(1) + "s" + tpsTxt + " \u00b7 ~" +
                         mwh.toFixed(1) + " mWh vs ~400 mWh cloud \u00b7 data never left this PC";
                     setTimeout(function() {
                         if (!window._npuComputing && timerEl) timerEl.innerHTML = "";
@@ -7866,6 +7898,7 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
                         }
                     }
                     else if (evt.type === "token") {
+                        if (window.meterToken) window.meterToken();
                         htmlParts = htmlParts.filter(function(p) { return p.indexOf("Thinking...") < 0; });
                         streamBuf += evt.text || "";
                         var sHtml = '<div class="stream-live" style="margin-top:8px;">' + streamBuf.replace(/\n/g, "<br>") + ' <span class="spinner" style="width:10px;height:10px;"></span></div>';

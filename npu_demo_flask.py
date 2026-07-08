@@ -3386,10 +3386,8 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
         }
         .ai-mon-fill.gpu { background: linear-gradient(90deg,#0aa,#0cf); }
         .ai-mon-fill.npu { background: linear-gradient(90deg,#00CC6A,#7bd88f); }
-        .ai-mon-sub { margin-top: 3px; font-size: 0.9em; color: #8a8a8a; white-space: nowrap;
-            overflow: hidden; text-overflow: ellipsis; }
-        .ai-mon-tps { font-size: 0.9em; font-weight: 600; color: var(--brand-accent);
-            font-variant-numeric: tabular-nums; margin-right: 8px; }
+        .ai-mon-sub { margin-top: 3px; font-size: 0.9em; font-weight: 600; color: var(--brand-accent);
+            font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
         /* Empty state */
         .chat-empty-state {
@@ -5233,18 +5231,18 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
               <div class="ai-mon-cell">
                 <div class="ai-mon-head">
                   <span class="ai-mon-name" id="aiMonGpuName">GPU</span>
-                  <span><span class="ai-mon-tps" id="aiMonGpuTps"></span><span class="ai-mon-pct" id="aiMonGpuPct">--</span></span>
+                  <span class="ai-mon-pct" id="aiMonGpuPct">--</span>
                 </div>
                 <div class="ai-mon-bar"><div class="ai-mon-fill gpu" id="aiMonGpuFill"></div></div>
-                <div class="ai-mon-sub" id="aiMonGpuSub">&nbsp;</div>
+                <div class="ai-mon-sub" id="aiMonGpuSub">&mdash;</div>
               </div>
               <div class="ai-mon-cell">
                 <div class="ai-mon-head">
                   <span class="ai-mon-name" id="aiMonNpuName">NPU</span>
-                  <span><span class="ai-mon-tps" id="aiMonNpuTps"></span><span class="ai-mon-pct" id="aiMonNpuPct">--</span></span>
+                  <span class="ai-mon-pct" id="aiMonNpuPct">--</span>
                 </div>
                 <div class="ai-mon-bar"><div class="ai-mon-fill npu" id="aiMonNpuFill"></div></div>
-                <div class="ai-mon-sub" id="aiMonNpuSub">&nbsp;</div>
+                <div class="ai-mon-sub" id="aiMonNpuSub">&mdash;</div>
               </div>
             </div>
 
@@ -7411,9 +7409,9 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
             function _deviceWatt() { return window._activeBackend === "GPU" ? 30 : 5; }
             // Push a live tokens/sec figure onto the active engine's monitor cell.
             function _setTps(engine, tps) {
-                var id = engine === "GPU" ? "aiMonGpuTps" : "aiMonNpuTps";
+                var id = engine === "GPU" ? "aiMonGpuSub" : "aiMonNpuSub";
                 var elx = document.getElementById(id);
-                if (elx) elx.textContent = (tps > 0 ? tps.toFixed(0) + " tok/s" : "");
+                if (elx) elx.textContent = (tps > 0 ? tps.toFixed(0) + " tok/s" : "\u2014");
             }
             // Called for each streamed token so we can derive generation throughput.
             function meterToken() {
@@ -7557,15 +7555,9 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
                     el.npuPct.textContent = np.toFixed(0) + "%";
                     el.gpuFill.style.width = gp + "%";
                     el.npuFill.style.width = np + "%";
-                    el.gpuSub.innerHTML = g.available ? "AI compute engine" : "not detected";
-                    if (n.available) {
-                        var parts = [];
-                        if (n.top_app) parts.push(n.top_app.replace(/\.exe$/i, ""));
-                        if (n.mem_mb) parts.push((n.mem_mb / 1024).toFixed(1) + " GB");
-                        el.npuSub.textContent = parts.join(" \u00b7 ") || "AI Boost engine";
-                    } else {
-                        el.npuSub.textContent = "not detected";
-                    }
+                    // Sub line shows tokens/sec (last measured) for each engine.
+                    _setTps("GPU", window._lastTokS ? window._lastTokS["GPU"] : 0);
+                    _setTps("NPU", window._lastTokS ? window._lastTokS["NPU"] : 0);
                 }
                 function markOffline() {
                     if (Date.now() - lastSeen > 6000) el.wrap.classList.add("offline");

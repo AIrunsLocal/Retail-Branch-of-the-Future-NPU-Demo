@@ -7415,13 +7415,12 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
                     var powerEl = document.getElementById("powerStatus");
                     // While an inference is live, the meter owns the accelerator pills.
                     if (!window._npuComputing) {
-                        // NPU is always the loaded on-device default (background/agent work);
-                        // GPU lights up as an active engine when it's serving interactive work.
-                        var npuOn = (backend === "NPU" || idev === "NPU");
-                        var gpuOn = (idev === "GPU" || backend === "GPU");
-                        if (npuDot) npuDot.className = "status-dot " + (npuOn ? "green" : "yellow");
+                        // Exactly one engine is the active one: GPU when plugged in,
+                        // NPU on battery. The active engine is green; the other is yellow.
+                        var gpuOn = (idev === "GPU");
+                        if (npuDot) npuDot.className = "status-dot " + (gpuOn ? "yellow" : "green");
                         if (gpuDot) gpuDot.className = "status-dot " + (gpuOn ? "green" : "yellow");
-                        if (npuStatus) npuStatus.textContent = npuOn ? "NPU Active" : "NPU Ready";
+                        if (npuStatus) npuStatus.textContent = gpuOn ? "NPU Ready" : "NPU Active";
                         if (gpuStatus) gpuStatus.textContent = gpuOn ? "GPU Active" : "GPU Ready";
                     }
                     if (powerEl) {

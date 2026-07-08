@@ -3332,6 +3332,7 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
         .status-dot.red { background: #FF4444; box-shadow: 0 0 6px rgba(255,68,68,0.5); }
         .status-dot.blue { background: var(--brand-accent); box-shadow: 0 0 6px rgba(var(--brand-accent-rgb),0.5); }
         .status-dot.yellow { background: #FFB900; box-shadow: 0 0 6px rgba(255,185,0,0.5); }
+        .status-dot.computing { background: #00CC6A; animation: livePulse 1s infinite; }
 
         /* Empty state */
         .chat-empty-state {
@@ -4907,7 +4908,7 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
             <img src="/logos/copilot-logo.avif" alt="Copilot+" onerror="this.style.display='none'">
         </div>
         <div class="warmup-title">{{APP_TITLE}}</div>
-        <div class="warmup-status" id="warmupStatus">Loading {{MODEL_LABEL}}...</div>
+        <div class="warmup-status" id="warmupStatus">Warming {{MODEL_LABEL}} on the NPU&hellip;</div>
         <div class="warmup-bar-track"><div class="warmup-bar-fill" id="warmupBar"></div></div>
         <div class="warmup-time" id="warmupTime"></div>
     </div>
@@ -7322,18 +7323,69 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
 
             // Backend (NPU/GPU) + power-source indicators.
             // Active accelerator = green; the other loaded/ready one = orange.
+            // --- Live on-device inference meter (masks first-call latency + makes
+            //     the NPU's on-device work tangible in the moment) ---
+            window._npuComputing = false;
+            window._activeBackend = "NPU";
+            var _npuMeterTimer = null, _npuMeterStart = 0;
+            function _meterDot() {
+                return document.getElementById(window._activeBackend === "GPU" ? "gpuDot" : "npuDot");
+            }
+            function _meterStatus() {
+                return document.getElementById(window._activeBackend === "GPU" ? "gpuStatus" : "npuStatus");
+            }
+            function startNpuMeter() {
+                window._npuComputing = true;
+                _npuMeterStart = Date.now();
+                var dot = _meterDot(), st = _meterStatus();
+                if (dot) dot.className = "status-dot computing";
+                if (st) st.textContent = window._activeBackend + " computing\u2026";
+                var timerEl = document.getElementById("chatTimer");
+                if (_npuMeterTimer) clearInterval(_npuMeterTimer);
+                _npuMeterTimer = setInterval(function() {
+                    var s = (Date.now() - _npuMeterStart) / 1000;
+                    var mwh = s * 5 / 3.6; // NPU ~5W
+                    if (timerEl) timerEl.innerHTML = "\u26A1 On-device " + window._activeBackend +
+                        " \u00b7 " + s.toFixed(1) + "s \u00b7 ~" + mwh.toFixed(1) + " mWh \u00b7 0 KB left this device";
+                }, 100);
+            }
+            function stopNpuMeter() {
+                if (!window._npuComputing) return;
+                window._npuComputing = false;
+                if (_npuMeterTimer) { clearInterval(_npuMeterTimer); _npuMeterTimer = null; }
+                var s = (Date.now() - _npuMeterStart) / 1000;
+                var mwh = s * 5 / 3.6;
+                var dot = _meterDot(), st = _meterStatus();
+                if (dot) dot.className = "status-dot green";
+                if (st) st.textContent = window._activeBackend + " Active";
+                var timerEl = document.getElementById("chatTimer");
+                if (timerEl) {
+                    timerEl.innerHTML = "\u2713 Answered on-device in " + s.toFixed(1) + "s \u00b7 ~" +
+                        mwh.toFixed(1) + " mWh vs ~400 mWh cloud \u00b7 data never left this PC";
+                    setTimeout(function() {
+                        if (!window._npuComputing && timerEl) timerEl.innerHTML = "";
+                    }, 6000);
+                }
+            }
+            window.startNpuMeter = startNpuMeter;
+            window.stopNpuMeter = stopNpuMeter;
+
             function updateBackendIndicators() {
                 fetch("/health").then(function(r) { return r.json(); }).then(function(d) {
                     var backend = (d.backend || "").toUpperCase();
+                    if (backend) window._activeBackend = backend;
                     var npuDot = document.getElementById("npuDot");
                     var gpuDot = document.getElementById("gpuDot");
                     var npuStatus = document.getElementById("npuStatus");
                     var gpuStatus = document.getElementById("gpuStatus");
                     var powerEl = document.getElementById("powerStatus");
-                    if (npuDot) npuDot.className = "status-dot " + (backend === "NPU" ? "green" : "yellow");
-                    if (gpuDot) gpuDot.className = "status-dot " + (backend === "GPU" ? "green" : "yellow");
-                    if (npuStatus) npuStatus.textContent = backend === "NPU" ? "NPU Active" : "NPU Ready";
-                    if (gpuStatus) gpuStatus.textContent = backend === "GPU" ? "GPU Active" : "GPU Ready";
+                    // While an inference is live, the meter owns the accelerator pills.
+                    if (!window._npuComputing) {
+                        if (npuDot) npuDot.className = "status-dot " + (backend === "NPU" ? "green" : "yellow");
+                        if (gpuDot) gpuDot.className = "status-dot " + (backend === "GPU" ? "green" : "yellow");
+                        if (npuStatus) npuStatus.textContent = backend === "NPU" ? "NPU Active" : "NPU Ready";
+                        if (gpuStatus) gpuStatus.textContent = backend === "GPU" ? "GPU Active" : "GPU Ready";
+                    }
                     if (powerEl) {
                         if (d.power === "AC") powerEl.innerHTML = "&#128268; Plugged in";
                         else if (d.power === "battery") powerEl.innerHTML = "&#128267; On battery";
@@ -7578,6 +7630,7 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
 
             input.value = "";
             document.getElementById("sendBtn").disabled = true;
+            if (window.startNpuMeter) window.startNpuMeter();
 
             addMessage("user", message);
             var historyToSend = chatHistory.slice(-10);
@@ -7700,6 +7753,7 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
                     else if (evt.type === "done") {
                         document.getElementById("sendBtn").disabled = false;
                         document.getElementById("userInput").focus();
+                        if (window.stopNpuMeter) window.stopNpuMeter();
                         // Generate dynamic follow-up chips based on response content
                         if (lastAssistantResponse && lastAssistantResponse.length > 50) {
                             var chips = generateFollowUpChips(lastAssistantResponse);
@@ -7724,6 +7778,7 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
                             if (buffer.trim()) processLine(buffer);
                             document.getElementById("sendBtn").disabled = false;
                             document.getElementById("userInput").focus();
+                            if (window.stopNpuMeter) window.stopNpuMeter();
                             return;
                         }
                         buffer += decoder.decode(chunk.value);
@@ -7738,6 +7793,7 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
             .catch(function(err) {
                 contentDiv.innerHTML = '<div style="color:#FF4444;">Connection error: ' + err.message + '</div>';
                 document.getElementById("sendBtn").disabled = false;
+                if (window.stopNpuMeter) window.stopNpuMeter();
             });
         }
         

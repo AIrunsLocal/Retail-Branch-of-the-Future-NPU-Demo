@@ -17,8 +17,11 @@ Write-Host ""
 $env:PYTHONPYCACHEPREFIX = "$env:LOCALAPPDATA\NPUDemo\__pycache__"
 
 # --- Resolve Python ---
+# Prefer the repo's own virtualenv, then fall back to system installs.
 $pythonExe = $null
 $candidates = @(
+    "$ScriptDir\.venv\Scripts\python.exe",
+    "$ScriptDir\venv\Scripts\python.exe",
     "$env:LOCALAPPDATA\Programs\Python\Python314\python.exe",
     "$env:LOCALAPPDATA\Programs\Python\Python313\python.exe",
     "$env:LOCALAPPDATA\Programs\Python\Python312\python.exe",

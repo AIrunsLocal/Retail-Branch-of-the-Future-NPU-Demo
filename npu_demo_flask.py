@@ -1354,6 +1354,26 @@ def _switch_backend(target_label):
     print(f"  Backend switched to {target_label}: {target_id}", flush=True)
     return True
 
+# Which accelerator handles latency-sensitive interactive/agent work (the Advisor
+# Assistant chat + Prep Next Client workflow). We keep NPU as the global on-device
+# default, but when plugged into AC power we route these throughput-heavy calls to
+# the GPU variant (Foundry serves both variants on the same endpoint, so this is
+# just an id swap — no reload). On battery, or if the GPU variant isn't available,
+# it falls back to the NPU default.
+INTERACTIVE_GPU_ON_AC = os.environ.get("BOTF_INTERACTIVE_GPU_ON_AC", "1").lower() not in ("0", "false", "no")
+
+def _interactive_model():
+    """Return (model_id, device_label) for interactive/agent inference."""
+    if INTERACTIVE_GPU_ON_AC and "GPU" in _DEVICE_VARIANT:
+        try:
+            if _get_power_source() == "AC":
+                gpu_id = _LOADED_VARIANTS.get("GPU") or _prewarm_variant("GPU")
+                if gpu_id:
+                    return gpu_id, "GPU"
+        except Exception:
+            pass
+    return DEFAULT_MODEL, (CURRENT_DEVICE or "NPU")
+
 def _power_monitor_loop():
     """Background thread: watch the AC/battery state and hot-swap the backend
     (GPU on AC, NPU on battery) when the power source changes."""
@@ -7324,43 +7344,58 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
             // Backend (NPU/GPU) + power-source indicators.
             // Active accelerator = green; the other loaded/ready one = orange.
             // --- Live on-device inference meter (masks first-call latency + makes
-            //     the NPU's on-device work tangible in the moment) ---
+            //     the active accelerator's on-device work tangible in the moment) ---
             window._npuComputing = false;
             window._activeBackend = "NPU";
             var _npuMeterTimer = null, _npuMeterStart = 0;
-            function _meterDot() {
-                return document.getElementById(window._activeBackend === "GPU" ? "gpuDot" : "npuDot");
-            }
-            function _meterStatus() {
-                return document.getElementById(window._activeBackend === "GPU" ? "gpuStatus" : "npuStatus");
+            function _deviceWatt() { return window._activeBackend === "GPU" ? 30 : 5; }
+            // Paint both accelerator pills: active = pulsing "computing", other = "Ready".
+            function _paintMeterActive() {
+                var isGpu = window._activeBackend === "GPU";
+                var npuDot = document.getElementById("npuDot"), gpuDot = document.getElementById("gpuDot");
+                var npuStatus = document.getElementById("npuStatus"), gpuStatus = document.getElementById("gpuStatus");
+                if (npuDot) npuDot.className = "status-dot " + (isGpu ? "yellow" : "computing");
+                if (gpuDot) gpuDot.className = "status-dot " + (isGpu ? "computing" : "yellow");
+                if (npuStatus) npuStatus.textContent = isGpu ? "NPU Ready" : "NPU computing\u2026";
+                if (gpuStatus) gpuStatus.textContent = isGpu ? "GPU computing\u2026" : "GPU Ready";
             }
             function startNpuMeter() {
                 window._npuComputing = true;
                 _npuMeterStart = Date.now();
-                var dot = _meterDot(), st = _meterStatus();
-                if (dot) dot.className = "status-dot computing";
-                if (st) st.textContent = window._activeBackend + " computing\u2026";
+                _paintMeterActive();
                 var timerEl = document.getElementById("chatTimer");
                 if (_npuMeterTimer) clearInterval(_npuMeterTimer);
                 _npuMeterTimer = setInterval(function() {
                     var s = (Date.now() - _npuMeterStart) / 1000;
-                    var mwh = s * 5 / 3.6; // NPU ~5W
+                    var mwh = s * _deviceWatt() / 3.6;
                     if (timerEl) timerEl.innerHTML = "\u26A1 On-device " + window._activeBackend +
                         " \u00b7 " + s.toFixed(1) + "s \u00b7 ~" + mwh.toFixed(1) + " mWh \u00b7 0 KB left this device";
                 }, 100);
             }
+            // The /chat stream reports which accelerator it used (GPU on AC for the
+            // Advisor Assistant / Prep Next Client); re-point the meter if it differs.
+            function retargetMeter(device) {
+                if (!device) return;
+                window._activeBackend = String(device).toUpperCase();
+                if (window._npuComputing) _paintMeterActive();
+            }
+            window.retargetMeter = retargetMeter;
             function stopNpuMeter() {
                 if (!window._npuComputing) return;
                 window._npuComputing = false;
                 if (_npuMeterTimer) { clearInterval(_npuMeterTimer); _npuMeterTimer = null; }
                 var s = (Date.now() - _npuMeterStart) / 1000;
-                var mwh = s * 5 / 3.6;
-                var dot = _meterDot(), st = _meterStatus();
-                if (dot) dot.className = "status-dot green";
-                if (st) st.textContent = window._activeBackend + " Active";
+                var mwh = s * _deviceWatt() / 3.6;
+                var isGpu = window._activeBackend === "GPU";
+                var npuDot = document.getElementById("npuDot"), gpuDot = document.getElementById("gpuDot");
+                var npuStatus = document.getElementById("npuStatus"), gpuStatus = document.getElementById("gpuStatus");
+                if (npuDot) npuDot.className = "status-dot " + (isGpu ? "yellow" : "green");
+                if (gpuDot) gpuDot.className = "status-dot " + (isGpu ? "green" : "yellow");
+                if (npuStatus) npuStatus.textContent = isGpu ? "NPU Ready" : "NPU Active";
+                if (gpuStatus) gpuStatus.textContent = isGpu ? "GPU Active" : "GPU Ready";
                 var timerEl = document.getElementById("chatTimer");
                 if (timerEl) {
-                    timerEl.innerHTML = "\u2713 Answered on-device in " + s.toFixed(1) + "s \u00b7 ~" +
+                    timerEl.innerHTML = "\u2713 Answered on-device (" + window._activeBackend + ") in " + s.toFixed(1) + "s \u00b7 ~" +
                         mwh.toFixed(1) + " mWh vs ~400 mWh cloud \u00b7 data never left this PC";
                     setTimeout(function() {
                         if (!window._npuComputing && timerEl) timerEl.innerHTML = "";
@@ -7663,6 +7698,9 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
                     if (evt.type === "thinking") {
                         htmlParts.push('<div style="opacity:0.6;"><span class="spinner"></span> Thinking...</div>');
                         contentDiv.innerHTML = htmlParts.join("");
+                    }
+                    else if (evt.type === "backend") {
+                        if (window.retargetMeter) window.retargetMeter(evt.device);
                     }
                     else if (evt.type === "think_done") {
                         // Replace last thinking indicator with done
@@ -13896,7 +13934,9 @@ def chat():
     """Agent chat — routes through tool-calling pipeline or Marcus Reed persona."""
     data = request.json
     message = data.get('message', '')
-    model = DEFAULT_MODEL
+    # Advisor Assistant + Prep Next Client run on GPU when plugged in (throughput),
+    # NPU on battery. Everything else stays on the on-device NPU default.
+    model, _chat_device = _interactive_model()
 
     # Route decision: messages that need tool calling use AGENT_SYSTEM_PROMPT (with tool defs).
     # Free-text banking questions use Marcus persona system prompt (warmer, no tool markers).
@@ -13923,6 +13963,8 @@ def chat():
     _needs_tools = any(kw in message.lower() for kw in _tool_keywords)
 
     def generate():
+        # Tell the client meter which accelerator is handling this inference.
+        yield json.dumps({"type": "backend", "device": _chat_device}) + "\n"
         # Free-text path: Marcus persona + automatic web search enrichment
         # Every conversational message gets a web search in the background.
         # Marcus stays in character — search results are just context he can reference.
@@ -13937,7 +13979,7 @@ def chat():
                 final_text = ""
                 _cs = _time.time()
                 _stream = foundry_chat(
-                    model=DEFAULT_MODEL,
+                    model=model,
                     messages=messages,
                     max_tokens=512,
                     temperature=0.3,
@@ -19874,6 +19916,24 @@ if __name__ == '__main__':
             print("  (Model may still be downloading — the app will work once it's ready.)")
 
     MODEL_READY = True
+
+    # Pre-warm the GPU variant in the background so the Advisor Assistant / Prep
+    # Next Client path (which runs on GPU when plugged in) is instant on first use.
+    if INTERACTIVE_GPU_ON_AC and "GPU" in _DEVICE_VARIANT and CURRENT_DEVICE != "GPU":
+        def _prewarm_gpu_bg():
+            try:
+                _gid = _prewarm_variant("GPU")
+                if _gid:
+                    client.chat.completions.create(
+                        model=_gid,
+                        messages=[{"role": "user", "content": "hi"}],
+                        max_tokens=4,
+                        temperature=0.1,
+                    )
+                    print(f"  GPU variant pre-warmed for interactive/agent path: {_gid}", flush=True)
+            except Exception as _e:
+                print(f"  GPU pre-warm skipped: {type(_e).__name__}: {_e}", flush=True)
+        threading.Thread(target=_prewarm_gpu_bg, daemon=True).start()
 
     # --- Build Local Knowledge index ---
     build_knowledge_index()

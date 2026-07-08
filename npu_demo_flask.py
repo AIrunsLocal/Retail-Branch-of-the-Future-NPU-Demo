@@ -3354,6 +3354,41 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
         .status-dot.yellow { background: #FFB900; box-shadow: 0 0 6px rgba(255,185,0,0.5); }
         .status-dot.computing { background: #00CC6A; animation: livePulse 1s infinite; }
 
+        /* --- On-device AI utilization monitor (live GPU/NPU from PC Monitor sidecar) --- */
+        .ai-monitor {
+            display: flex; gap: 18px; align-items: stretch;
+            padding: 10px 16px; background: #fbfbfc; border-top: 1px solid #eee;
+            font-size: 0.8em; color: #555;
+        }
+        .ai-monitor.offline { opacity: 0.55; }
+        .ai-mon-title {
+            display: flex; align-items: center; gap: 6px;
+            font-weight: 600; color: #666; font-size: 0.92em;
+            letter-spacing: .02em; white-space: nowrap; padding-right: 4px;
+            border-right: 1px solid #e6e6e6;
+        }
+        .ai-mon-cell { flex: 1; min-width: 0; }
+        .ai-mon-head {
+            display: flex; justify-content: space-between; align-items: baseline;
+            margin-bottom: 4px; gap: 8px;
+        }
+        .ai-mon-name {
+            font-weight: 600; color: #444; white-space: nowrap;
+            overflow: hidden; text-overflow: ellipsis;
+        }
+        .ai-mon-pct { font-weight: 700; font-variant-numeric: tabular-nums; color: #222; }
+        .ai-mon-bar {
+            height: 7px; border-radius: 4px; background: #e9e9ee; overflow: hidden;
+        }
+        .ai-mon-fill {
+            height: 100%; width: 0%; border-radius: 4px;
+            transition: width .35s ease;
+        }
+        .ai-mon-fill.gpu { background: linear-gradient(90deg,#0aa,#0cf); }
+        .ai-mon-fill.npu { background: linear-gradient(90deg,#00CC6A,#7bd88f); }
+        .ai-mon-sub { margin-top: 3px; font-size: 0.9em; color: #8a8a8a; white-space: nowrap;
+            overflow: hidden; text-overflow: ellipsis; }
+
         /* Empty state */
         .chat-empty-state {
             display: flex;
@@ -5187,6 +5222,27 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
                     &#128220; All actions logged
                   </div>
                 </div>
+              </div>
+            </div>
+
+            <!-- On-device AI utilization monitor (live GPU/NPU telemetry) -->
+            <div class="ai-monitor offline" id="aiMonitor" title="Live on-device AI accelerator utilization">
+              <div class="ai-mon-title">&#9889; On-device AI</div>
+              <div class="ai-mon-cell">
+                <div class="ai-mon-head">
+                  <span class="ai-mon-name" id="aiMonGpuName">GPU</span>
+                  <span class="ai-mon-pct" id="aiMonGpuPct">--</span>
+                </div>
+                <div class="ai-mon-bar"><div class="ai-mon-fill gpu" id="aiMonGpuFill"></div></div>
+                <div class="ai-mon-sub" id="aiMonGpuSub">&nbsp;</div>
+              </div>
+              <div class="ai-mon-cell">
+                <div class="ai-mon-head">
+                  <span class="ai-mon-name" id="aiMonNpuName">NPU</span>
+                  <span class="ai-mon-pct" id="aiMonNpuPct">--</span>
+                </div>
+                <div class="ai-mon-bar"><div class="ai-mon-fill npu" id="aiMonNpuFill"></div></div>
+                <div class="ai-mon-sub" id="aiMonNpuSub">&nbsp;</div>
               </div>
             </div>
 
@@ -7432,6 +7488,76 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
             }
             updateBackendIndicators();
             setInterval(updateBackendIndicators, 2500);
+
+            // --- Live on-device AI utilization monitor (GPU + NPU) ---
+            // Data comes from the PC Monitor sidecar (PDH hardware counters) on
+            // :5555, which reports real per-accelerator inference utilization.
+            (function initAiMonitor() {
+                var MON = "http://127.0.0.1:5555";
+                var el = {
+                    wrap: document.getElementById("aiMonitor"),
+                    gpuName: document.getElementById("aiMonGpuName"),
+                    gpuPct: document.getElementById("aiMonGpuPct"),
+                    gpuFill: document.getElementById("aiMonGpuFill"),
+                    gpuSub: document.getElementById("aiMonGpuSub"),
+                    npuName: document.getElementById("aiMonNpuName"),
+                    npuPct: document.getElementById("aiMonNpuPct"),
+                    npuFill: document.getElementById("aiMonNpuFill"),
+                    npuSub: document.getElementById("aiMonNpuSub")
+                };
+                if (!el.wrap) return;
+                var lastSeen = 0;
+                function shortName(n, fallback) {
+                    if (!n) return fallback;
+                    // Trim vendor noise for a compact label.
+                    return n.replace(/\(R\)|\(TM\)|Corporation|Intel|Advanced Micro Devices,? Inc\.?/gi, "")
+                            .replace(/\s+/g, " ").trim() || fallback;
+                }
+                function render(d) {
+                    lastSeen = Date.now();
+                    el.wrap.classList.remove("offline");
+                    var g = d.gpu || {}, n = d.npu || {};
+                    var gp = Math.max(0, Math.min(100, +g.percent || 0));
+                    var np = Math.max(0, Math.min(100, +n.percent || 0));
+                    el.gpuName.textContent = shortName(g.name, "GPU");
+                    el.npuName.textContent = shortName(n.name, "NPU");
+                    el.gpuPct.textContent = gp.toFixed(0) + "%";
+                    el.npuPct.textContent = np.toFixed(0) + "%";
+                    el.gpuFill.style.width = gp + "%";
+                    el.npuFill.style.width = np + "%";
+                    el.gpuSub.innerHTML = g.available ? "AI compute engine" : "not detected";
+                    if (n.available) {
+                        var parts = [];
+                        if (n.top_app) parts.push(n.top_app.replace(/\.exe$/i, ""));
+                        if (n.mem_mb) parts.push((n.mem_mb / 1024).toFixed(1) + " GB");
+                        el.npuSub.textContent = parts.join(" \u00b7 ") || "AI Boost engine";
+                    } else {
+                        el.npuSub.textContent = "not detected";
+                    }
+                }
+                function markOffline() {
+                    if (Date.now() - lastSeen > 6000) el.wrap.classList.add("offline");
+                }
+                // Prefer SSE for low-latency burst capture; fall back to polling.
+                var usingStream = false;
+                try {
+                    var es = new EventSource(MON + "/api/stream");
+                    es.onmessage = function(ev) {
+                        try { render(JSON.parse(ev.data)); usingStream = true; } catch (e) {}
+                    };
+                    es.onerror = function() { usingStream = false; };
+                } catch (e) {}
+                function poll() {
+                    if (usingStream) return;
+                    fetch(MON + "/api/metrics", { cache: "no-store" })
+                        .then(function(r) { return r.json(); })
+                        .then(render)
+                        .catch(function() {});
+                }
+                poll();
+                setInterval(poll, 1000);
+                setInterval(markOffline, 2000);
+            })();
 
             console.log("All event handlers set up!");
         });
@@ -19875,6 +20001,48 @@ if __name__ == '__main__':
     print("")
     print("All processing happens 100% locally on your device.")
     print("")
+
+    # --- Start the on-device AI utilization monitor (PC Monitor sidecar) ---
+    # Runs headless on :5555 and exposes real per-accelerator (GPU/NPU) inference
+    # utilization via PDH hardware counters. The chat UI reads it live. Starting it
+    # here lets its hardware discovery run while the model warms up.
+    def _start_pc_monitor():
+        import urllib.request as _url
+        mon_url = "http://127.0.0.1:5555/api/metrics"
+        try:
+            _url.urlopen(mon_url, timeout=1)
+            print("  AI monitor already running on :5555", flush=True)
+            return
+        except Exception:
+            pass
+        mon_dir = os.environ.get(
+            "BOTF_PC_MONITOR_DIR",
+            os.path.join(os.path.expanduser("~"), "pc-monitor-x64"),
+        )
+        mon_app = os.path.join(mon_dir, "app.py")
+        if not os.path.isfile(mon_app):
+            print(f"  AI monitor not found ({mon_dir}); skipping.", flush=True)
+            return
+        mon_py = os.path.join(mon_dir, ".buildvenv", "Scripts", "python.exe")
+        if not os.path.isfile(mon_py):
+            mon_py = os.path.join(mon_dir, ".venv", "Scripts", "python.exe")
+        if not os.path.isfile(mon_py):
+            mon_py = sys.executable
+        try:
+            _flags = 0x08000000 if os.name == "nt" else 0  # CREATE_NO_WINDOW
+            _mon_proc = subprocess.Popen(
+                [mon_py, mon_app, "--browser"],
+                cwd=mon_dir,
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                creationflags=_flags,
+            )
+            import atexit as _atexit
+            _atexit.register(lambda: _mon_proc.terminate())
+            print(f"  AI monitor started on :5555 ({mon_dir})", flush=True)
+        except Exception as _e:
+            print(f"  AI monitor failed to start: {type(_e).__name__}: {_e}", flush=True)
+
+    threading.Thread(target=_start_pc_monitor, daemon=True).start()
 
     # --- Warmup: verify model is loaded and responsive before serving ---
     # On Qualcomm QNN NPU, the Foundry service is unstable during rapid

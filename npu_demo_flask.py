@@ -3382,7 +3382,6 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
         }
         .ai-mon-fill {
             height: 100%; width: 0%; border-radius: 4px;
-            transition: width .35s ease;
         }
         .ai-mon-fill.gpu { background: linear-gradient(90deg,#0aa,#0cf); }
         .ai-mon-fill.npu { background: linear-gradient(90deg,#00CC6A,#7bd88f); }
@@ -7547,18 +7546,32 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
                     lastSeen = Date.now();
                     el.wrap.classList.remove("offline");
                     var g = d.gpu || {}, n = d.npu || {};
-                    var gp = Math.max(0, Math.min(100, +g.percent || 0));
-                    var np = Math.max(0, Math.min(100, +n.percent || 0));
+                    _target.gpu = Math.max(0, Math.min(100, +g.percent || 0));
+                    _target.npu = Math.max(0, Math.min(100, +n.percent || 0));
                     el.gpuName.textContent = shortName(g.name, "GPU");
                     el.npuName.textContent = shortName(n.name, "NPU");
-                    el.gpuPct.textContent = gp.toFixed(0) + "%";
-                    el.npuPct.textContent = np.toFixed(0) + "%";
-                    el.gpuFill.style.width = gp + "%";
-                    el.npuFill.style.width = np + "%";
                     // Sub line shows tokens/sec (last measured) for each engine.
                     _setTps("GPU", window._lastTokS ? window._lastTokS["GPU"] : 0);
                     _setTps("NPU", window._lastTokS ? window._lastTokS["NPU"] : 0);
                 }
+                // Ease the displayed % toward the sampled target every frame so the
+                // counter and bar glide instead of snapping between poll values.
+                var _target = { gpu: 0, npu: 0 };
+                var _disp = { gpu: 0, npu: 0 };
+                function _animate() {
+                    ["gpu", "npu"].forEach(function(k) {
+                        var diff = _target[k] - _disp[k];
+                        // Rise a little quicker than it falls, then settle exactly.
+                        var ease = diff > 0 ? 0.22 : 0.12;
+                        _disp[k] += diff * ease;
+                        if (Math.abs(diff) < 0.3) _disp[k] = _target[k];
+                        var v = _disp[k];
+                        el[k + "Pct"].textContent = v.toFixed(0) + "%";
+                        el[k + "Fill"].style.width = v + "%";
+                    });
+                    requestAnimationFrame(_animate);
+                }
+                requestAnimationFrame(_animate);
                 function markOffline() {
                     if (Date.now() - lastSeen > 6000) el.wrap.classList.add("offline");
                 }

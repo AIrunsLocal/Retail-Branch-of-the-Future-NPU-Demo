@@ -7386,13 +7386,9 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
                 if (_npuMeterTimer) { clearInterval(_npuMeterTimer); _npuMeterTimer = null; }
                 var s = (Date.now() - _npuMeterStart) / 1000;
                 var mwh = s * _deviceWatt() / 3.6;
-                var isGpu = window._activeBackend === "GPU";
-                var npuDot = document.getElementById("npuDot"), gpuDot = document.getElementById("gpuDot");
-                var npuStatus = document.getElementById("npuStatus"), gpuStatus = document.getElementById("gpuStatus");
-                if (npuDot) npuDot.className = "status-dot " + (isGpu ? "yellow" : "green");
-                if (gpuDot) gpuDot.className = "status-dot " + (isGpu ? "green" : "yellow");
-                if (npuStatus) npuStatus.textContent = isGpu ? "NPU Ready" : "NPU Active";
-                if (gpuStatus) gpuStatus.textContent = isGpu ? "GPU Active" : "GPU Ready";
+                // Repaint the pills to the truthful idle state right away (both engines
+                // show Active when plugged in) rather than waiting for the next poll.
+                if (typeof updateBackendIndicators === "function") updateBackendIndicators();
                 var timerEl = document.getElementById("chatTimer");
                 if (timerEl) {
                     timerEl.innerHTML = "\u2713 Answered on-device (" + window._activeBackend + ") in " + s.toFixed(1) + "s \u00b7 ~" +
@@ -7407,8 +7403,11 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
 
             function updateBackendIndicators() {
                 fetch("/health").then(function(r) { return r.json(); }).then(function(d) {
-                    var backend = (d.backend || "").toUpperCase();
-                    if (backend) window._activeBackend = backend;
+                    var backend = (d.backend || "").toUpperCase();          // loaded on-device default (NPU)
+                    var idev = (d.interactive_device || backend).toUpperCase(); // interactive engine (GPU on AC)
+                    // While an inference is live, the stream's backend event owns the
+                    // active accelerator; don't let the poll stomp it.
+                    if (!window._npuComputing && idev) window._activeBackend = idev;
                     var npuDot = document.getElementById("npuDot");
                     var gpuDot = document.getElementById("gpuDot");
                     var npuStatus = document.getElementById("npuStatus");
@@ -7416,10 +7415,14 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
                     var powerEl = document.getElementById("powerStatus");
                     // While an inference is live, the meter owns the accelerator pills.
                     if (!window._npuComputing) {
-                        if (npuDot) npuDot.className = "status-dot " + (backend === "NPU" ? "green" : "yellow");
-                        if (gpuDot) gpuDot.className = "status-dot " + (backend === "GPU" ? "green" : "yellow");
-                        if (npuStatus) npuStatus.textContent = backend === "NPU" ? "NPU Active" : "NPU Ready";
-                        if (gpuStatus) gpuStatus.textContent = backend === "GPU" ? "GPU Active" : "GPU Ready";
+                        // NPU is always the loaded on-device default (background/agent work);
+                        // GPU lights up as an active engine when it's serving interactive work.
+                        var npuOn = (backend === "NPU" || idev === "NPU");
+                        var gpuOn = (idev === "GPU" || backend === "GPU");
+                        if (npuDot) npuDot.className = "status-dot " + (npuOn ? "green" : "yellow");
+                        if (gpuDot) gpuDot.className = "status-dot " + (gpuOn ? "green" : "yellow");
+                        if (npuStatus) npuStatus.textContent = npuOn ? "NPU Active" : "NPU Ready";
+                        if (gpuStatus) gpuStatus.textContent = gpuOn ? "GPU Active" : "GPU Ready";
                     }
                     if (powerEl) {
                         if (d.power === "AC") powerEl.innerHTML = "&#128268; Plugged in";
@@ -17999,13 +18002,25 @@ def backend_switch():
 
 @app.route('/health')
 def health_check():
-    """Returns model readiness status for the warmup overlay."""
+    """Returns model readiness status for the warmup overlay + accelerator pills."""
+    try:
+        _pwr = _get_power_source()
+    except Exception:
+        _pwr = POWER_SOURCE
+    # Which accelerator serves the interactive/agent path right now (GPU on AC).
+    _idev = CURRENT_DEVICE or "NPU"
+    try:
+        if INTERACTIVE_GPU_ON_AC and "GPU" in _DEVICE_VARIANT and _pwr == "AC":
+            _idev = "GPU"
+    except Exception:
+        pass
     return jsonify({
         "ready": MODEL_READY,
         "model": DEFAULT_MODEL,
         "backend": CURRENT_DEVICE,
-        "power": POWER_SOURCE,
+        "power": _pwr,
         "power_aware": POWER_AWARE_BACKEND,
+        "interactive_device": _idev,
     })
 
 @app.route('/api/product-catalog')

@@ -9,22 +9,22 @@ app_subtitle: "Powered by Surface + On-Device AI"
 brand:
   primary: "#ffffff"          # sidebar background start
   primary_end: "#f8f8f8"     # sidebar background end
-  accent: "#f18f12"          # active states, links, highlights (Flagstar orange)
+  accent: "#f18f12"          # active states, links, highlights (Zava orange)
   accent_rgb: "241,143,18"   # RGB for rgba() usage
-  hover: "#f6d107"           # hover accent (Flagstar yellow)
+  hover: "#f6d107"           # hover accent (Zava yellow)
   theme: "light"             # "light" or "dark"
-  logo: "flagstar-logo-official.png"
-  company_name: "Flagstar Financial"
+  logo: "zava-logo.png"
+  company_name: "Zava Financial"
 
 # Advisor identity (used in meeting reports, email signatures, system prompts)
 advisor:
   name: "Alan Thornbury"
   title: "Vice President & Senior Relationship Manager"
-  company: "Flagstar Bank"
+  company: "Zava Bank"
   phone: "(248) 312-5500"
 
 # Sidebar tab definitions
-# Icons: inline SVGs (dark stroke + gold accent for Flagstar style)
+# Icons: inline SVGs (dark stroke + gold accent for Zava style)
 tabs:
   chat:
     name: "Advisor Assistant"

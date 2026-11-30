@@ -8,7 +8,7 @@ Canonical log of Branch of the Future demo engagements, outcomes, and pipeline.
 
 ## Demo Log
 
-### Flagstar Bank
+### Zava Bank
 - **Date:** 2026-04-07 (EBC), POC ongoing
 - **Audience:** Joseph Otting (CEO), Jason (CTO), George, Neil (AI team), Jack (Engineering), Lee, Diana, Rich, full exec staff. Michelle Mac (Solutions Engineer) opened remotely.
 - **Setting:** EBC at Microsoft (1h 17m session), followed by executive dinner

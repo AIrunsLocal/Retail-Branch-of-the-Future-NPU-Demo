@@ -798,13 +798,13 @@ DEMO_CONFIG = _YAML_CONFIG if _YAML_CONFIG else {
     "brand_accent_rgb": "241,143,18",
     "brand_hover": "#f6d107",
     "brand_theme": "light",
-    "brand_logo": "flagstar-logo-official.png",
-    "brand_company": "Flagstar Financial",
+    "brand_logo": "zava-logo.png",
+    "brand_company": "Zava Financial",
     "advisor_name": "Alan Thornbury",
     "advisor_title": "Vice President & Senior Relationship Manager",
-    "advisor_company": "Flagstar Bank",
+    "advisor_company": "Zava Bank",
     "advisor_phone": "(248) 312-5500",
-    "advisor_email": "alan.thornbury@flagstar.com",
+    "advisor_email": "alan.thornbury@zava.com",
     "advisor_branch": "Troy Main Branch, Troy MI",
     "tabs": {
         "chat":    {"name": "Advisor Assistant", "sub": "Knowledge & Tools",    "icon": '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#333" stroke-width="1.8"><rect x="3" y="3" width="18" height="14" rx="2"/><path d="M8 21h8M12 17v4"/><circle cx="12" cy="10" r="2" fill="#f6d107" stroke="none"/></svg>'},
@@ -12367,7 +12367,7 @@ def index():
         persona_html = ''
     page = page.replace("{{PERSONA_SWITCHER}}", persona_html)
     if _cfg.get("brand_theme") == "light":
-        _logo_file = _cfg.get("brand_logo", "flagstar-logo-official.png")
+        _logo_file = _cfg.get("brand_logo", "zava-logo.png")
         _brand_alt = _cfg.get("brand_company", "Brand")
         sidebar_logo = f'<img class="brand-logo-surface" src="/logos/{_logo_file}" alt="{_brand_alt}" style="width:92%;max-width:270px;margin-top:10px;" onerror="this.style.display=\'none\'">'
     else:
@@ -16428,7 +16428,7 @@ _DEMO_CLASSIFICATIONS = {
         "category": "Beneficiary Designation Form",
         "severity": "High",
         "confidence": 96,
-        "explanation": f"{DEMO_CONFIG.get('brand_company', 'Flagstar Financial')} beneficiary designation form for 403(b) account. Account holder: {DEMO_CONFIG.get('customer', {}).get('full_name', 'Jackie Marie Rodriguez')}. Requires signatures from account holder and financial advisor."
+        "explanation": f"{DEMO_CONFIG.get('brand_company', 'Zava Financial')} beneficiary designation form for 403(b) account. Account holder: {DEMO_CONFIG.get('customer', {}).get('full_name', 'Jackie Marie Rodriguez')}. Requires signatures from account holder and financial advisor."
     },
     "water_damage": {
         "category": "Financial Statement",
@@ -16919,7 +16919,7 @@ def inspection_report():
 
     _adv_name = DEMO_CONFIG.get('advisor_name', 'Alan Thornbury')
     _adv_title = DEMO_CONFIG.get('advisor_title', 'Vice President & Senior Relationship Manager')
-    _adv_company = DEMO_CONFIG.get('advisor_company', 'Flagstar Bank')
+    _adv_company = DEMO_CONFIG.get('advisor_company', 'Zava Bank')
     _adv_phone = DEMO_CONFIG.get('advisor_phone', '(248) 312-5500')
     _adv_email = DEMO_CONFIG.get('advisor_email', '')
     _adv_branch = DEMO_CONFIG.get('advisor_branch', '')

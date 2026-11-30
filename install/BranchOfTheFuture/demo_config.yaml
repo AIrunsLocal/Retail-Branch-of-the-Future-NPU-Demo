@@ -1,7 +1,7 @@
 schema_version: 1
 extends: brands/zava-financial/demo_config.yaml
-brand_id: flagstar
-display_name: "Flagstar Bank"
+brand_id: zava-branch
+display_name: "Zava Bank"
 brand_status: active
 
 brand:
@@ -11,15 +11,15 @@ brand:
   accent_rgb: "241,143,18"
   hover: "#f6d107"
   theme: "light"
-  logo: "flagstar-logo-official.png"
-  company_name: "Flagstar Bank"
+  logo: "zava-logo.png"
+  company_name: "Zava Bank"
 
 advisor:
   name: "Alan Thornbury"
   title: "Vice President & Senior Relationship Manager"
-  company: "Flagstar Bank"
+  company: "Zava Bank"
   phone: "(248) 312-5500"
-  email: "alan.thornbury@flagstar.com"
+  email: "alan.thornbury@zava.com"
   organization_unit: "Bloomfield Hills Branch"
 
 customer:
@@ -43,4 +43,4 @@ branches:
 # Everything else inherited from zava-financial -> financial-services/banking -> financial-services
 
 use_industry_packs: true
-active_brand: "flagstar"
+active_brand: "zava-branch"

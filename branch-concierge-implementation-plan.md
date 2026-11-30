@@ -5,17 +5,17 @@
 
 ## 1. Context and reframe
 
-**What Flagstar asked for:** Sensor-based detection of high-profile clients entering a branch so they can be personally greeted at any branch location.
+**What Zava asked for:** Sensor-based detection of high-profile clients entering a branch so they can be personally greeted at any branch location.
 
 **What we're actually building and why:** Based on project feedback from the Nicole / Sergei on-device AI sync, a facial-recognition-at-the-door approach is a non-starter for regulated industries. BIPA, state biometric laws, consent frameworks, and ORA Sensitive Use triggers make ambient biometric sensing a dealbreaker for a bank CISO.
 
-**Compatibility:** This feature slots into the config layer, so it works in both the Flagstar fork and the BofA reskin. Switch `bank_name` and the tier labels/colors, everything else is shared.
+**Compatibility:** This feature slots into the config layer, so it works in both the Zava fork and the BofA reskin. Switch `bank_name` and the tier labels/colors, everything else is shared.
 
 The reframe: **Branch Concierge**. The banker gets a heads-up with relevant account context so the conversation starts smarter. Same customer outcome (personalized greeting, relationship continuity across branches), completely different architecture and narrative. The banker is the hero, not the system.
 
 Three consent-based arrival signals replace biometric detection:
 
-1. **Mobile app check-in** ... the Flagstar (or BofA) mobile app has an opt-in "Notify my branch when I arrive" toggle in user settings. When the customer is within the branch's geofence AND that toggle is on, the app sends an arrival signal. For the demo this is aspirational product (the banks don't ship this feature today), and we frame it as "here's what becomes possible with on-device AI and a modest mobile app update."
+1. **Mobile app check-in** ... the Zava (or BofA) mobile app has an opt-in "Notify my branch when I arrive" toggle in user settings. When the customer is within the branch's geofence AND that toggle is on, the app sends an arrival signal. For the demo this is aspirational product (the banks don't ship this feature today), and we frame it as "here's what becomes possible with on-device AI and a modest mobile app update."
 2. **Appointment-driven arrival window** ... D365 appointment plus the same opt-in from the mobile app. Window opens 15 min before scheduled meeting.
 3. **Teller-initiated propagation** ... when any teller scans an ID or pulls up a customer, if the customer is flagged VIP, that context propagates to the branch manager's device automatically. No sensors, no biometrics, just good data routing.
 
@@ -93,7 +93,7 @@ arrivals = {
 
 - Pull customer profile, last interaction, open opportunities, declined_offers from the existing MCP wrapper
 - Tier is NOT a real D365 field. For the demo we simulate it in `demo_data/customers.json` with a `vip_tier` property per customer profile. The MCP wrapper returns it alongside the normal profile data. Note this in demo narration: "in production this would be a D365 field or a derived attribute from AUM."
-- Log greeting event back to D365 timeline as an activity (reuse existing timeline posting logic, cleaned up from the Flagstar demo hiccup)
+- Log greeting event back to D365 timeline as an activity (reuse existing timeline posting logic, cleaned up from the Zava demo hiccup)
 
 ### Config layer (repeatable for BofA)
 
@@ -101,7 +101,7 @@ Add to the config file:
 
 ```python
 CONCIERGE_CONFIG = {
-    "bank_name": "Flagstar",
+    "bank_name": "Zava",
     "tiers": {
         "private": {"label": "Private Client", "color": "#8B6F47", "threshold_aum": 5000000},
         "premier": {"label": "Premier", "color": "#1E3A5F", "threshold_aum": 250000},
@@ -115,7 +115,7 @@ CONCIERGE_CONFIG = {
     },
     "greeting_brief": {
         "max_tokens": 200,
-        "include_declined_offers": False,  # redact per Flagstar feedback
+        "include_declined_offers": False,  # redact per Zava feedback
         "tone": "warm_professional"
     }
 }
@@ -201,7 +201,7 @@ Now wire up the greeting brief in the right pane.
    Conversation Starter (one warm sentence).
 4. IMPORTANT: Filter declined_offers OUT of the prompt entirely. Do not
    include them in the brief and do not mention them to the model. This
-   matches the "do not ask again" feedback from the Flagstar EBC.
+   matches the "do not ask again" feedback from the Zava EBC.
 5. Stream the response into the right pane with a typewriter effect.
 6. Add a prominent "Local AI" badge at the top of the brief that shows the
    token count and "$0.00 cloud cost". This is part of the Trust Receipt
@@ -266,7 +266,7 @@ catch any UX hiccups before the BofA reskin.
 
 Three-minute sequence you can drop into Anna's walkthrough:
 
-1. **Setup the scene (20 sec):** "Jackie Rodriguez is a Premier client. She normally banks at the Troy branch but she's traveling and stops into a Flagstar branch in Ann Arbor. How does this branch give her the relationship experience without turning the lobby into a surveillance system?"
+1. **Setup the scene (20 sec):** "Jackie Rodriguez is a Premier client. She normally banks at the Troy branch but she's traveling and stops into a Zava branch in Ann Arbor. How does this branch give her the relationship experience without turning the lobby into a surveillance system?"
 2. **Trigger app check-in (15 sec):** Click "Simulate app check-in." Arrival card appears on Anna's screen. "She opted in through the mobile app. That's consent. No biometrics, no ambient sensing."
 3. **Tap the card, show the brief (45 sec):** Greeting brief streams in. "Phi-4 Mini generated this locally from our D365 profile. Token counter shows $0.00 cloud cost. Trust Receipt logs every source."
 4. **Show the teller path (30 sec):** Switch to teller view, scan Marcus Chen's ID (Private tier). Watch the arrival appear on Anna's Arrivals panel with the Private Client badge. "Normal teller interaction, no sensors, cross-device handoff still works. Marcus gets the white-glove greeting because the teller scan propagated context, not because a camera identified his face."
@@ -279,7 +279,7 @@ Three-minute sequence you can drop into Anna's walkthrough:
 - **No biometric data is captured, stored, or inferred.** The arrival signal is either customer-initiated (app check-in), calendar-driven (appointment), or operationally-triggered (teller ID scan, which is already a compliant interaction).
 - **All three signals are consent-linked.** The consent artifact (app token, appointment ID, teller station ID) is logged in the Trust Receipt.
 - **No data leaves the device.** Greeting briefs are generated by Phi-4 Mini on the NPU. D365 access is authenticated MCP calls to the bank's own tenant.
-- **Declined offers are redacted from the brief.** Directly addresses Flagstar's "if they said no, don't ask again" feedback from the EBC.
+- **Declined offers are redacted from the brief.** Directly addresses Zava's "if they said no, don't ask again" feedback from the EBC.
 - **End-of-day compliance artifact is exportable.** Every arrival, consent token, data access, and model call is in one signed Trust Receipt bundle.
 - **BIPA posture:** Because no biometric identifiers are collected or used, BIPA and similar state laws are not implicated. This is defensible to a bank CISO in a first conversation.
 - **ORA path:** This version should not require a Sensitive Use review. If Branch Concierge moves from concept demo to customer-committed feature, loop Ray Sims in for confirmation. The likely item he'd flag is the AI-generated greeting brief, which is easy to mitigate with standard content filters and a human-in-the-loop gate (the banker reviews the brief before greeting).
@@ -292,7 +292,7 @@ Three-minute sequence you can drop into Anna's walkthrough:
 - **VIP tier:** simulated in `demo_data/customers.json` with a `vip_tier` property. Not a real D365 field. Demo narration mentions this would be a D365 field or AUM-derived attribute in production.
 - **Arrival trigger:** "Simulate arrival" buttons only. No geofence simulation. Keeps the demo control crisp.
 - **RAI pre-clearance:** skipped for this concept demo. If this feature graduates from demo to customer-committed build, loop Ray Sims in before the first external pitch uses it as a commitment.
-- **BofA reskin:** already done. This feature ships into the current kit driven by CONCIERGE_CONFIG so both the Flagstar and BofA versions get it with different tier labels and colors.
+- **BofA reskin:** already done. This feature ships into the current kit driven by CONCIERGE_CONFIG so both the Zava and BofA versions get it with different tier labels and colors.
 
 ---
 

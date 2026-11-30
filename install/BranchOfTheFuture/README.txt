@@ -105,7 +105,7 @@ SWITCHING BRANDS
 The demo white-labels per customer. To switch:
 
   switch-brand.cmd zava           (Zava Financial -- default)
-  switch-brand.cmd flagstar       (Flagstar Bank)
+  switch-brand.cmd zava-branch       (Zava Bank)
   switch-brand.cmd bofa           (Bank of America)
 
 Then restart with .\start-demo.ps1 --demo-mode

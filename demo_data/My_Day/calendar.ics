@@ -1,6 +1,6 @@
 BEGIN:VCALENDAR
 VERSION:2.0
-PRODID:-//Flagstar Bank//Branch of the Future//EN
+PRODID:-//Zava Bank//Branch of the Future//EN
 BEGIN:VEVENT
 DTSTART:20260327T090000
 DTEND:20260327T093000
@@ -47,7 +47,7 @@ DTSTART:20260327T153000
 DTEND:20260327T160000
 SUMMARY:Call -- Regional Manager Update
 LOCATION:Virtual (Teams)
-ORGANIZER;CN=Patricia Wells:mailto:p.wells@flagstar.com
+ORGANIZER;CN=Patricia Wells:mailto:p.wells@zava.com
 DESCRIPTION:Weekly check-in with Patricia Wells (Regional Manager).\n\nTOPICS:\n1. Branch performance metrics (YTD: 87 new accounts, target 100)\n2. Surface Pro deployment update -- 7 units received, 7 more pending\n3. AI demo feedback from executive visit\n4. Staffing: need one more part-time teller for summer\n\nPREP: Have branch numbers ready from D365 dashboard.
 STATUS:CONFIRMED
 END:VEVENT

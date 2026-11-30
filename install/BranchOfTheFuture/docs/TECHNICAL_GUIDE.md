@@ -433,7 +433,7 @@ The script:
 | Brand | Directory | Key Differences |
 |-------|-----------|-----------------|
 | Zava Financial | `configs/zava/` | Teal theme (#183D4C), Sarah Chen advisor, Marcus Reed persona |
-| Flagstar Bank | `configs/flagstar/` | Orange theme (#f18f12), Alan Thornbury advisor |
+| Zava Bank | `configs/zava-branch/` | Orange theme (#f18f12), Alan Thornbury advisor |
 | Bank of America | `configs/bofa/` | Navy theme (#012169), Michael Torres advisor |
 
 ---
@@ -945,7 +945,7 @@ C# ASP.NET Core microservice on localhost:5100. MSIX-packaged with `systemAIMode
 | `demo_config.yaml` | Active brand config (loaded at startup, swappable per customer) |
 | `product_catalog.yaml` | Product catalog for cross-sell recommendations (27 products, 13 triggers) |
 | `configs/zava/` | Zava Financial brand config files |
-| `configs/flagstar/` | Flagstar Bank brand config files |
+| `configs/zava-branch/` | Zava Bank brand config files |
 | `configs/bofa/` | Bank of America brand config files |
 | `configs/personas/` | AI persona definitions (marcus_reed.yaml) |
 | `switch-brand.cmd` | Copies config files from `configs/<brand>/` to root, requires restart |

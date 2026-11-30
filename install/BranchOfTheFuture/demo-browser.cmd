@@ -1,6 +1,6 @@
 @echo off
 REM ============================================================
-REM  Flagstar Demo Launcher — one-click full environment startup
+REM  Zava Demo Launcher — one-click full environment startup
 REM  1. Vision service (MSIX)
 REM  2. Flask app + Foundry model load (new terminal window)
 REM  3. Edge InPrivate with 5 tabs (login pre-filled for MFA)

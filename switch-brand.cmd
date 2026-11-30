@@ -1,10 +1,10 @@
 @echo off
 REM Switch demo brand. Supports legacy and industry-pack paths.
-REM Usage: switch-brand.cmd flagstar | zava | zava-health
+REM Usage: switch-brand.cmd zava-branch | zava | zava-health
 
 if "%~1"=="" (
     echo Usage: switch-brand.cmd ^<brand^>
-    echo   Legacy: zava, flagstar, bofa
+    echo   Legacy: zava, zava-branch, bofa
     echo   Industry packs: zava-financial, zava-health, zava-insurance, etc.
     exit /b 1
 )

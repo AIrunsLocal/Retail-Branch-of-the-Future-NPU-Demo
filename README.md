@@ -138,12 +138,12 @@ The app is white-labeled per customer. Three brands ship in the repo:
 | Brand | Theme | Advisor | Persona |
 |-------|-------|---------|---------|
 | **Zava Financial** | Light teal (#183D4C) | Sarah Chen | Marcus Reed (wealth advisor) |
-| **Flagstar Bank** | Orange (#f18f12) | Alan Thornbury | — |
+| **Zava Bank** | Orange (#f18f12) | Alan Thornbury | — |
 | **Bank of America** | Navy (#012169) | Michael Torres | — |
 
 **Switch brands:**
 ```cmd
-switch-brand.cmd zava       # or: flagstar, bofa
+switch-brand.cmd zava       # or: zava-branch, bofa
 # Then restart the Flask app
 ```
 
@@ -203,7 +203,7 @@ On first run, Foundry Local downloads the model (~3 GB). Subsequent launches sta
 | `npu_demo_flask.py` | Main app (~16,400 lines: Python + HTML + CSS + JS, single file) |
 | `demo_config.yaml` | Active brand config (YAML, loaded at startup) |
 | `product_catalog.yaml` | Product catalog for cross-sell recommendations |
-| `configs/` | Per-customer brand configs (zava, flagstar, bofa) + persona definitions |
+| `configs/` | Per-customer brand configs (zava, zava-branch, bofa) + persona definitions |
 | `switch-brand.cmd` | Brand switching script |
 | `run.bat` | One-click launcher |
 | `setup.ps1` | First-time device setup script |
@@ -279,7 +279,7 @@ On first run, Foundry Local downloads the model (~3 GB). Subsequent launches sta
 | **Tabs** | 6 configurable tabs |
 | **Products** | 27 products, 13 cross-sell triggers, 5 penetration tiers |
 | **Tests** | 283 tests across 3 test files |
-| **Brands** | 3 (Zava, Flagstar, BofA) with YAML config switching |
+| **Brand variants** | 3 (Zava Financial, Zava Bank, BofA) with YAML config switching |
 | **Personas** | 1 (Marcus Reed) with safety gate |
 
 ---

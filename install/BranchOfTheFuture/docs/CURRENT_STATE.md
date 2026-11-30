@@ -34,7 +34,7 @@ Captured on **2026-05-01** (documentation refresh).
 | Flask routes | 69 |
 | Sidebar tabs | 6 |
 | Test count | 283 across 3 files |
-| Brand configs | 3 (Zava, Flagstar, BofA) |
+| Brand configs | 3 (Zava Financial, Zava Bank, BofA) |
 | Personas | 1 (Marcus Reed) |
 | Product catalog | 27 products, 13 cross-sell triggers, 5 tiers |
 | Demo customers | 3 (Jackie Rodriguez, Marcus Chen, Sarah Henderson) |
@@ -95,7 +95,7 @@ Captured on **2026-05-01** (documentation refresh).
 - Branch Concierge (VIP arrivals, AI greeting briefs, product recommendations)
 - Product Recommendations Engine (27 products, 13 triggers, 5 penetration tiers)
 - Writing Assistant (Phi Silica TextRewriter + Graph email send)
-- YAML Brand Config System (Zava, Flagstar, BofA + switch-brand.cmd)
+- YAML Brand Config System (Zava Financial, Zava Bank, BofA + switch-brand.cmd)
 - Marcus Reed Persona (wealth advisor + financial advice safety gate)
 - Performance Monitor (Ctrl+Shift+M, win32pdh, NPU sparkline)
 - Demo Hotkeys (Ctrl+Shift+M/C/R)

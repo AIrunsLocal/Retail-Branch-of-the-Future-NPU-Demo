@@ -96,7 +96,7 @@ The demo white-labels per customer. To switch:
 
 ```cmd
 switch-brand.cmd zava           REM Zava Financial (default)
-switch-brand.cmd flagstar       REM Flagstar Bank
+switch-brand.cmd zava-branch       REM Zava Bank
 switch-brand.cmd bofa           REM Bank of America
 ```
 

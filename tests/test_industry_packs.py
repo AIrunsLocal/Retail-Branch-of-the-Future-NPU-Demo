@@ -81,8 +81,8 @@ class TestConfigLoader(unittest.TestCase):
 
     def test_three_level_chain(self):
         """Industry → vertical → zava-ref → customer brand resolves."""
-        resolved, chain = app_module._load_resolved_config("flagstar")
-        self.assertEqual(resolved.get("brand_id"), "flagstar")
+        resolved, chain = app_module._load_resolved_config("zava-branch")
+        self.assertEqual(resolved.get("brand_id"), "zava-branch")
         self.assertEqual(resolved.get("industry_id"), "financial-services")
         self.assertEqual(len(chain), 4)
 
@@ -229,7 +229,7 @@ class TestConfigValidation(unittest.TestCase):
         brands = [
             "zava-financial", "zava-health", "zava-insurance", "zava-pharma",
             "zava-public-sector", "zava-manufacturing", "zava-retail", "zava-education",
-            "flagstar", "bofa",
+            "zava-branch", "bofa",
         ]
         for brand in brands:
             resolved, _ = app_module._load_resolved_config(brand)
@@ -476,17 +476,58 @@ class TestStubBannerRendering(unittest.TestCase):
 class TestBrandInheritance(unittest.TestCase):
     """Cross-industry inheritance correctness (5 tests)."""
 
-    def test_flagstar_inherits_banking_vocab(self):
-        """Flagstar inherits financial-services vocabulary."""
-        resolved, _ = app_module._load_resolved_config("flagstar")
+    def test_zava_branch_inherits_banking_vocab(self):
+        """Zava inherits financial-services vocabulary."""
+        resolved, _ = app_module._load_resolved_config("zava-branch")
         self.assertEqual(resolved["vocabulary"]["subject"], "client")
         self.assertEqual(resolved["vocabulary"]["practitioner"], "advisor")
 
-    def test_flagstar_overrides_brand(self):
-        """Flagstar overrides brand colors from zava-financial."""
-        resolved, _ = app_module._load_resolved_config("flagstar")
+    def test_zava_branch_overrides_brand(self):
+        """Zava overrides brand colors from zava-financial."""
+        resolved, _ = app_module._load_resolved_config("zava-branch")
         self.assertEqual(resolved["brand"]["accent"], "#f18f12")
-        self.assertEqual(resolved["brand"]["company_name"], "Flagstar Bank")
+        self.assertEqual(resolved["brand"]["company_name"], "Zava Bank")
+
+    def test_zava_branch_renders_brand_and_logo(self):
+        resolved, _ = app_module._load_resolved_config("zava-branch")
+        with patch.dict(app_module.DEMO_CONFIG, {
+            "brand_company": resolved["brand"]["company_name"],
+            "brand_logo": resolved["brand"]["logo"],
+            "brand_theme": resolved["brand"]["theme"],
+            "advisor_company": resolved["advisor"]["company"],
+        }):
+            client = app_module.app.test_client()
+            page = client.get("/")
+            self.assertEqual(page.status_code, 200)
+            self.assertIn(b'alt="Zava Bank"', page.data)
+            self.assertIn(b'src="/logos/zava-logo.png"', page.data)
+            logo = client.get("/logos/zava-logo.png")
+            self.assertEqual(logo.status_code, 200)
+            self.assertEqual(logo.mimetype, "image/png")
+            logo.close()
+
+    def test_shipped_configs_use_zava_logo(self):
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        for app_root in (root, os.path.join(root, "install", "BranchOfTheFuture")):
+            with self.subTest(app_root=app_root), patch.object(app_module, "_APP_ROOT", app_root):
+                config = app_module._load_yaml_config()
+                self.assertEqual(config["brand_logo"], "zava-logo.png")
+                self.assertTrue(config["brand_company"].startswith("Zava"))
+                self.assertTrue(config["advisor_company"].startswith("Zava"))
+                self.assertTrue(os.path.isfile(os.path.join(app_root, config["brand_logo"])))
+
+    def test_customer_lookup_uses_configured_port(self):
+        with patch.object(app_module, "APP_PORT", 5001), patch("requests.post") as post:
+            post.return_value.ok = True
+            post.return_value.json.return_value = {"customer": {"full_name": "Jackie Rodriguez"}}
+            response = app_module.app.test_client().post(
+                "/api/product-recommendations", json={"name": "Jackie Rodriguez"}
+            )
+            self.assertEqual(response.status_code, 200)
+            post.assert_called_once_with(
+                "http://127.0.0.1:5001/d365/customer-lookup",
+                json={"name": "Jackie Rodriguez"}, timeout=5,
+            )
 
     def test_bofa_inherits_prompts(self):
         """BofA inherits prompts from financial-services industry."""

@@ -21,6 +21,7 @@ except ImportError:
     _yaml = None
 
 _APP_ROOT = os.path.dirname(os.path.abspath(__file__))
+APP_PORT = int(os.environ.get("BOTF_PORT", "5000"))
 
 # --- Demo mode (parsed early so it's available at module load) ---
 import sys as _sys
@@ -782,13 +783,13 @@ DEMO_CONFIG = _YAML_CONFIG if _YAML_CONFIG else {
     "brand_accent_rgb": "241,143,18",
     "brand_hover": "#f6d107",
     "brand_theme": "light",
-    "brand_logo": "flagstar-logo-official.png",
-    "brand_company": "Flagstar Financial",
+    "brand_logo": "zava-logo.png",
+    "brand_company": "Zava Financial",
     "advisor_name": "Alan Thornbury",
     "advisor_title": "Vice President & Senior Relationship Manager",
-    "advisor_company": "Flagstar Bank",
+    "advisor_company": "Zava Bank",
     "advisor_phone": "(248) 312-5500",
-    "advisor_email": "alan.thornbury@flagstar.com",
+    "advisor_email": "alan.thornbury@zava.com",
     "advisor_branch": "Troy Main Branch, Troy MI",
     "tabs": {
         "chat":    {"name": "Advisor Assistant", "sub": "Knowledge & Tools",    "icon": '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#333" stroke-width="1.8"><rect x="3" y="3" width="18" height="14" rx="2"/><path d="M8 21h8M12 17v4"/><circle cx="12" cy="10" r="2" fill="#f6d107" stroke="none"/></svg>'},
@@ -2221,7 +2222,7 @@ def _cloud_cost_usd(input_tokens, output_tokens):
 # Demo baseline: the Local AI Session calculator opens on a realistic running
 # total instead of zero, so every demo starts from a "6 months in production"
 # story. The number is derived from the Branch-of-the-Future walkthrough
-# (Frank, Flagstar consumer branch manager) and extrapolated out:
+# (Frank, Zava consumer branch manager) and extrapolated out:
 #
 #   Per customer journey (from the walkthrough slide): 6 on-device Phi-4 Mini
 #     operations -- meeting prep, ID verification, check authenticity check,
@@ -2892,7 +2893,7 @@ def execute_tool(name, arguments):
                 # Also get detailed profile (with accounts) for product matching
                 try:
                     import requests as _req
-                    r = _req.post("http://127.0.0.1:5000/d365/customer-lookup",
+                    r = _req.post(f"http://127.0.0.1:{APP_PORT}/d365/customer-lookup",
                                   json={"name": client_name}, timeout=5)
                     if r.ok:
                         customer_profile = r.json().get("customer", {})
@@ -12940,7 +12941,7 @@ def index():
         persona_html = ''
     page = page.replace("{{PERSONA_SWITCHER}}", persona_html)
     if _cfg.get("brand_theme") == "light":
-        _logo_file = _cfg.get("brand_logo", "flagstar-logo-official.png")
+        _logo_file = _cfg.get("brand_logo", "zava-logo.png")
         _brand_alt = _cfg.get("brand_company", "Brand")
         sidebar_logo = f'<img class="brand-logo-surface" src="/logos/{_logo_file}" alt="{_brand_alt}" style="width:92%;max-width:270px;margin-top:10px;" onerror="this.style.display=\'none\'">'
     else:
@@ -17090,7 +17091,7 @@ _DEMO_CLASSIFICATIONS = {
         "category": "Beneficiary Designation Form",
         "severity": "High",
         "confidence": 96,
-        "explanation": f"{DEMO_CONFIG.get('brand_company', 'Flagstar Financial')} beneficiary designation form for 403(b) account. Account holder: {DEMO_CONFIG.get('customer', {}).get('full_name', 'Jackie Marie Rodriguez')}. Requires signatures from account holder and financial advisor."
+        "explanation": f"{DEMO_CONFIG.get('brand_company', 'Zava Financial')} beneficiary designation form for 403(b) account. Account holder: {DEMO_CONFIG.get('customer', {}).get('full_name', 'Jackie Marie Rodriguez')}. Requires signatures from account holder and financial advisor."
     },
     "water_damage": {
         "category": "Financial Statement",
@@ -17502,7 +17503,7 @@ def inspection_report():
 
     _adv_name = DEMO_CONFIG.get('advisor_name', 'Alan Thornbury')
     _adv_title = DEMO_CONFIG.get('advisor_title', 'Vice President & Senior Relationship Manager')
-    _adv_company = DEMO_CONFIG.get('advisor_company', 'Flagstar Bank')
+    _adv_company = DEMO_CONFIG.get('advisor_company', 'Zava Bank')
     _adv_phone = DEMO_CONFIG.get('advisor_phone', '(248) 312-5500')
     _adv_email = DEMO_CONFIG.get('advisor_email', '')
     _adv_branch = DEMO_CONFIG.get('advisor_branch', '')
@@ -18083,7 +18084,7 @@ def send_followup_email():
     if not customer_email and customer_name:
         try:
             import requests as _req
-            r = _req.post("http://localhost:5000/d365/customer-lookup",
+            r = _req.post(f"http://127.0.0.1:{APP_PORT}/d365/customer-lookup",
                           json={"name": customer_name}, timeout=10)
             if r.ok:
                 d365_data = r.json()
@@ -18203,7 +18204,7 @@ def api_product_recommendations():
     # Get customer profile from D365 (or demo data)
     try:
         import requests as _req
-        r = _req.post("http://127.0.0.1:5000/d365/customer-lookup",
+        r = _req.post(f"http://127.0.0.1:{APP_PORT}/d365/customer-lookup",
                       json={"name": customer_name}, timeout=5)
         if r.ok:
             customer = r.json().get("customer", {})
@@ -20181,6 +20182,6 @@ if __name__ == '__main__':
         _keepalive_thread.start()
 
     print("")
-    print("Open http://localhost:5000 in your browser")
+    print(f"Open http://localhost:{APP_PORT} in your browser")
     print("="*50 + "\n")
-    app.run(host="127.0.0.1", debug=True, port=5000, use_reloader=False)
+    app.run(host="127.0.0.1", debug=True, port=APP_PORT, use_reloader=False)

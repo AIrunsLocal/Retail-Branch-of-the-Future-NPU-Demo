@@ -56,7 +56,7 @@ Flask backend (npu_demo_flask.py)
 | `demo_config.yaml` | Active brand config (loaded at startup, swappable per customer) |
 | `product_catalog.yaml` | Product catalog for cross-sell recommendations (27 products, 13 triggers) |
 | `configs/zava/` | Zava Financial brand config files |
-| `configs/flagstar/` | Flagstar Bank brand config files |
+| `configs/zava-branch/` | Zava Bank brand config files |
 | `configs/bofa/` | Bank of America brand config files |
 | `switch-brand.cmd` | Copies config files from `configs/<brand>/` to root, requires restart |
 | `demo_data/` | All demo data (calendar .ics, tasks .csv, emails .eml, documents, photos) |
@@ -186,10 +186,10 @@ The app is white-labeled per customer using YAML config files:
 
 - `demo_config.yaml` -- brand colors, tab names, icons, personas, advisor info, demo script
 - `product_catalog.yaml` -- product list, cross-sell triggers, penetration tiers
-- `configs/<brand>/` directories hold per-customer variants (zava, flagstar, bofa)
+- `configs/<brand>/` directories hold per-customer variants (zava, zava-branch, bofa)
 - `switch-brand.cmd <brand>` copies configs to root (requires app restart)
 
-At startup, `_load_yaml_config()` (line 26) reads the YAML. If pyyaml is missing or the file doesn't exist, the app falls back to a hardcoded `DEMO_CONFIG` dict (line 491, Flagstar defaults).
+At startup, `_load_yaml_config()` (line 26) reads the YAML. If pyyaml is missing or the file doesn't exist, the app falls back to a hardcoded `DEMO_CONFIG` dict (line 491, Zava defaults).
 
 The `index()` route (line 10771) does ~40 `.replace()` calls to inject config values as template variables (`{{APP_TITLE}}`, `{{BRAND_ACCENT}}`, `{{TAB_CHAT_NAME}}`, etc.) into `HTML_TEMPLATE`.
 

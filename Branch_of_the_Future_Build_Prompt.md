@@ -4,7 +4,7 @@
 
 You are modifying an existing Flask app (`npu_demo_flask.py`, ~11,100 lines, single file with inline HTML/CSS/JS) that runs on-device AI demos on Surface Copilot+ PCs using Foundry Local (NPU inference). The app has 5 tabs, 45 endpoints, and supports both Intel Core Ultra and Qualcomm Snapdragon silicon. It is located at `C:\Users\frankbu\OneDrive - Microsoft\NPU\npu_demo_flask.py`.
 
-The goal is to fork this app into a **banking-specific "Branch of the Future" demo** that shows two day-in-the-life journeys: **Anna** (branch manager, customer intake) and **Sam** (wealth advisor, client meetings). This will premiere at a Flagstar Bank executive session on April 7, 2026. The demo must be repeatable for other banking customers.
+The goal is to fork this app into a **banking-specific "Branch of the Future" demo** that shows two day-in-the-life journeys: **Anna** (branch manager, customer intake) and **Sam** (wealth advisor, client meetings). This will premiere at a Zava Bank executive session on April 7, 2026. The demo must be repeatable for other banking customers.
 
 **Read the full TECHNICAL_GUIDE.md and README.md in the docs/ folder before starting any work.** These contain the complete architecture, endpoint reference, code patterns, and known constraints you need to follow.
 

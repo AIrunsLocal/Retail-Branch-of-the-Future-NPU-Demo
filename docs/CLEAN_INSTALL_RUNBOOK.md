@@ -123,7 +123,7 @@ Stops Flask, Vision Service, and Foundry Local.
 
 ```cmd
 switch-brand.cmd zava           (Zava Financial — default)
-switch-brand.cmd flagstar       (Flagstar Bank)
+switch-brand.cmd zava-branch       (Zava Bank)
 switch-brand.cmd bofa           (Bank of America)
 switch-brand.cmd zava-health    (Zava Health — healthcare industry pack)
 ```
